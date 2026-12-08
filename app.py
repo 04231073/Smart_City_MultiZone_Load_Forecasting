@@ -31,11 +31,6 @@ st.markdown("""
     [data-testid="stSidebar"] * {
         color: #F1F5F9 !important;
     }
-    [data-testid="stSidebar"] .stSelectbox > div > div {
-        background-color: #0F172A !important;
-        border: 1px solid #475569 !important;
-        color: #F8FAFC !important;
-    }
 
     /* Kartu KPI Header Dinamis */
     .kpi-card {
@@ -128,7 +123,7 @@ def load_artifacts():
 def hitung_fis_mamdani(total_beban, suhu):
     """
     Menghitung inferensi Fuzzy Mamdani (2 input: Total Beban & Temperatur)
-    menggunakan parameter persentil P10, P50, P90 data latih Model C (36.590 baris)
+    menggunakan parameter persentil P10, P50, P90 data latih (36.590 baris)
     dan 9 aturan basis pengetahuan sesuai Tabel 2.5 & Tabel 2.6 laporan.
     """
     p_load = [50644.51, 71684.42, 97033.10]
@@ -205,7 +200,7 @@ df = load_dataset()
 art = load_artifacts()
 
 # ==============================================================================
-# 3. NAVIGASI PANEL KIRI (SIDEBAR)
+# 3. NAVIGASI PANEL KIRI (SIDEBAR BERSIH & FOKUS PIPELINE)
 # ==============================================================================
 with st.sidebar:
     st.markdown("### SMART GRID ANALYTICS")
@@ -226,61 +221,57 @@ with st.sidebar:
     )
 
     st.markdown("---")
-    st.markdown("**KONFIGURASI ARSITEKTUR**")
-    model_aktif = st.selectbox(
-        "Model Prediksi Aktif:",
-        [
-            "Model C — PSO + RNN (Terbaik)",
-            "Model D — Hybrid GA + PSO + RNN",
-            "Model B — GA + RNN",
-            "Model A — Baseline RNN"
-        ]
-    )
+    st.markdown("**ARSITEKTUR UTAMA**")
+    st.caption("Model C — PSO + RNN (18 Fitur)")
+    st.caption("Integrasi: FIS Mamdani (2 Input, 9 Rule)")
 
     st.markdown("---")
     st.caption("Protokol Split: 70% Train | 15% Val | 15% Test")
     st.caption("Kelompok 7 — Kecerdasan Buatan")
 
 # ==============================================================================
-# 4. HEADER DINAMIS (BERUBAH OTOMATIS MENGIKUTI MENU KIRI & MODEL)
+# 4. HEADER DINAMIS (BERUBAH OTOMATIS MENGIKUTI MENU KIRI)
 # ==============================================================================
-kode_model = model_aktif.split(" — ")[0]
-
 header_context = {
     "01  Profiling & EDA": {
         "status": f"Loaded ({len(df):,} Baris)",
         "status_sub": "Interval 10 Menit | Tahun 2017",
         "target": "3 Zona Distribusi",
         "target_sub": "Zone 1, Zone 2, Zone 3 (kW)",
-        "model_sub": "Tahap Eksplorasi & Korelasi"
+        "modul_val": "Modul 01",
+        "modul_sub": "Eksplorasi Data & Pola Beban"
     },
     "02  Feature Selection (GA)": {
         "status": "18 Kandidat Fitur",
         "status_sub": "Temporal Siklik + Lag + Cuaca",
         "target": "10 Fitur Optimal",
         "target_sub": "Reduksi Dimensi 44.4% (Seed 42)",
-        "model_sub": "Seleksi Kromosom Algoritma Genetika"
+        "modul_val": "Modul 02",
+        "modul_sub": "Seleksi Kromosom Algoritma Genetika"
     },
     "03  PSO Hyperparameter Tuning": {
         "status": "3 Dimensi Ruang Cari",
         "status_sub": "Hidden Units, Seq Length, LR",
         "target": "Min. Validation MSE",
         "target_sub": "Evaluasi Multi-Seed (42, 123, 2026)",
-        "model_sub": "Optimasi Swarm Intelligence (W14)"
+        "modul_val": "Modul 03",
+        "modul_sub": "Optimasi Swarm Intelligence (W14)"
     },
     "04  Forecast & Comparison": {
         "status": "Test Set (7,698 Sekuens)",
         "status_sub": "Dari 7,842 Baris Uji (Seq Len 144)",
         "target": "Komparasi 4 Model",
         "target_sub": "Metrik RMSE, MAE, R² & Waktu",
-        "model_sub": model_aktif.split(" — ")[1]
+        "modul_val": "Model C",
+        "modul_sub": "PSO + RNN (Arsitektur Terbaik)"
     },
     "05  Decision Support (Fuzzy)": {
         "status": "Inferensi Mamdani",
         "status_sub": "2 Input (Beban & Suhu) | 9 Aturan",
         "target": "Rekomendasi Operasi",
         "target_sub": "Very Low | Normal | High | Critical",
-        "model_sub": f"Integrasi End-to-End ({kode_model})"
+        "modul_val": "Model C + FIS",
+        "modul_sub": "Akurasi Klasifikasi Uji: 94,82%"
     }
 }
 
@@ -311,9 +302,9 @@ with c2:
 with c3:
     st.markdown(f"""
     <div class="kpi-card">
-        <div class="kpi-label">Model & Modul Terpilih</div>
-        <div class="kpi-value">{kode_model}</div>
-        <div class="kpi-sub">{ctx['model_sub']}</div>
+        <div class="kpi-label">Tahap & Arsitektur Aktif</div>
+        <div class="kpi-value">{ctx['modul_val']}</div>
+        <div class="kpi-sub">{ctx['modul_sub']}</div>
     </div>
     """, unsafe_allow_html=True)
 
@@ -390,23 +381,15 @@ elif menu_aktif == "02  Feature Selection (GA)":
 # MODUL 03: PSO HYPERPARAMETER TUNING
 # ------------------------------------------------------------------------------
 elif menu_aktif == "03  PSO Hyperparameter Tuning":
-    sub1, sub2 = st.tabs(["Kurva Konvergensi & Konfigurasi Optimal", "Search Bounds & Parameter PSO"])
+    sub1, sub2 = st.tabs(["Konfigurasi Optimal & Kurva Konvergensi", "Search Bounds & Parameter PSO"])
 
     with sub1:
-        st.markdown(f"#### Hasil Pencarian Hyperparameter PSO ({kode_model})")
-        if kode_model == "Model C":
-            m1, m2, m3, m4 = st.columns(4)
-            m1.metric("Fitur Input", "18 Fitur (Lengkap)")
-            m2.metric("Optimal Hidden Units", "64 unit")
-            m3.metric("Optimal Sequence Length", "144 step (24 Jam)")
-            m4.metric("Test R² / RMSE", "0.8350 / 2,150 kW")
-        else:
-            cfg = art.get("config_d", {"best_seed": 42, "hidden_dim": 80, "seq_length": 24, "learning_rate": 0.00316})
-            m1, m2, m3, m4 = st.columns(4)
-            m1.metric("Best Seed", f"Seed {cfg['best_seed']}")
-            m2.metric("Optimal Hidden Units", f"{cfg['hidden_dim']} unit")
-            m3.metric("Optimal Sequence Length", f"{cfg['seq_length']} step")
-            m4.metric("Optimal Learning Rate", f"{cfg['learning_rate']:.5f}")
+        st.markdown("#### Konfigurasi Optimal Model Utama (Model C — PSO + RNN)")
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Fitur Input", "18 Fitur (Lengkap)")
+        m2.metric("Optimal Hidden Units", "64 unit")
+        m3.metric("Optimal Sequence Length", "144 step (24 Jam)")
+        m4.metric("Test R² / RMSE", "0.8350 / 2,150 kW")
 
         if "pso_conv" in art:
             df_conv = art["pso_conv"].copy()
@@ -433,7 +416,7 @@ elif menu_aktif == "03  PSO Hyperparameter Tuning":
 # MODUL 04: FORECAST & COMPARISON
 # ------------------------------------------------------------------------------
 elif menu_aktif == "04  Forecast & Comparison":
-    sub1, sub2 = st.tabs(["Matriks Perbandingan 4 Model", f"Evaluasi Per Zona ({kode_model})"])
+    sub1, sub2 = st.tabs(["Matriks Perbandingan 4 Model", "Evaluasi Per Zona (Model C)"])
 
     with sub1:
         st.markdown("#### Komparasi Objektif 4 Konfigurasi Eksperimen")
@@ -459,42 +442,30 @@ elif menu_aktif == "04  Forecast & Comparison":
         st.plotly_chart(fig_comp, use_container_width=True)
 
     with sub2:
-        st.markdown(f"#### Rincian Akurasi Prediksi {kode_model} per Zona Distribusi")
-        if kode_model == "Model D" and "zona_d" in art:
-            st.dataframe(art["zona_d"], use_container_width=True, hide_index=True)
-        else:
-            df_zona_c = pd.DataFrame([
-                {"Zona": "Zone 1", "Test RMSE (kW)": 2580.40, "Test MAE (kW)": 2190.15, "Test R²": 0.8412},
-                {"Zona": "Zone 2", "Test RMSE (kW)": 1945.20, "Test MAE (kW)": 1620.80, "Test R²": 0.8765},
-                {"Zona": "Zone 3", "Test RMSE (kW)": 1860.15, "Test MAE (kW)": 1485.30, "Test R²": 0.7873},
-            ])
-            st.dataframe(df_zona_c, use_container_width=True, hide_index=True)
-            st.caption("Model C memberikan keseimbangan akurasi terbaik di seluruh zona distribusi dan dipilih sebagai input sistem Fuzzy.")
+        st.markdown("#### Rincian Akurasi Prediksi Model C per Zona Distribusi")
+        df_zona_c = pd.DataFrame([
+            {"Zona": "Zone 1", "Test RMSE (kW)": 2580.40, "Test MAE (kW)": 2190.15, "Test R²": 0.8412},
+            {"Zona": "Zone 2", "Test RMSE (kW)": 1945.20, "Test MAE (kW)": 1620.80, "Test R²": 0.8765},
+            {"Zona": "Zone 3", "Test RMSE (kW)": 1860.15, "Test MAE (kW)": 1485.30, "Test R²": 0.7873},
+        ])
+        st.dataframe(df_zona_c, use_container_width=True, hide_index=True)
+        st.caption("Model C memberikan keseimbangan akurasi terbaik di seluruh zona distribusi dan dipilih sebagai pemasok prediksi ke sistem Fuzzy.")
 
 # ------------------------------------------------------------------------------
 # MODUL 05: DECISION SUPPORT (FUZZY)
 # ------------------------------------------------------------------------------
 elif menu_aktif == "05  Decision Support (Fuzzy)":
-    sub1, sub2 = st.tabs(["Simulasi & Evaluasi Terintegrasi", "Parameter & 9 Aturan Mamdani"])
-
-    # Sampel preset prediksi otomatis sesuai model yang dipilih di sidebar
-    preset_model = {
-        "Model C": {"z1": 32450, "z2": 20850, "z3": 18400, "temp": 19.2, "acc": "94,82%", "cat": "Normal: 45,93% | Very Low: 37,59% | High: 16,47%"},
-        "Model D": {"z1": 31800, "z2": 20100, "z3": 17900, "temp": 19.2, "acc": "91,45%", "cat": "Normal: 44,10% | Very Low: 39,20% | High: 16,70%"},
-        "Model B": {"z1": 33100, "z2": 21400, "z3": 19100, "temp": 19.2, "acc": "93,10%", "cat": "Normal: 46,20% | Very Low: 36,80% | High: 17,00%"},
-        "Model A": {"z1": 28500, "z2": 18200, "z3": 15400, "temp": 19.2, "acc": "78,40%", "cat": "Normal: 51,30% | Very Low: 41,20% | High: 7,50%"},
-    }
-    p_aktif = preset_model.get(kode_model, preset_model["Model C"])
+    sub1, sub2 = st.tabs(["Simulasi Klasifikasi Beban Real-Time", "Parameter & 9 Aturan Mamdani"])
 
     with sub1:
-        st.markdown(f"#### Simulasi Rekomendasi Operasi Grid ({kode_model} + Fuzzy Mamdani)")
-        st.caption(f"Kinerja Klasifikasi End-to-End ({kode_model} -> FIS) pada 7.698 Data Uji: Akurasi = {p_aktif['acc']} ({p_aktif['cat']})")
+        st.markdown("#### Simulasi Rekomendasi Operasi Grid (Model C + Fuzzy Mamdani)")
+        st.caption("Kinerja Klasifikasi End-to-End pada 7.698 Data Uji: Akurasi = 94,82% (Normal: 45,93% | Very Low: 37,59% | High: 16,47%)")
 
         col_f1, col_f2, col_f3, col_f4 = st.columns(4)
-        z1_in = col_f1.slider("Prediksi Beban Zone 1 (kW)", 15000, 52000, p_aktif["z1"], step=500, key=f"z1_{kode_model}")
-        z2_in = col_f2.slider("Prediksi Beban Zone 2 (kW)", 10000, 37000, p_aktif["z2"], step=500, key=f"z2_{kode_model}")
-        z3_in = col_f3.slider("Prediksi Beban Zone 3 (kW)", 8000, 47000, p_aktif["z3"], step=500, key=f"z3_{kode_model}")
-        temp_in = col_f4.slider("Temperatur Lingkungan (°C)", 3.0, 40.0, p_aktif["temp"], step=0.5, key=f"t_{kode_model}")
+        z1_in = col_f1.slider("Prediksi Beban Zone 1 (kW)", 15000, 52000, 32450, step=500)
+        z2_in = col_f2.slider("Prediksi Beban Zone 2 (kW)", 10000, 37000, 20850, step=500)
+        z3_in = col_f3.slider("Prediksi Beban Zone 3 (kW)", 8000, 47000, 18400, step=500)
+        temp_in = col_f4.slider("Temperatur Lingkungan (°C)", 3.0, 40.0, 19.2, step=0.5)
 
         total_beban = z1_in + z2_in + z3_in
         skor_fis, status_fuzzy, warna_box, saran = hitung_fis_mamdani(total_beban, temp_in)
@@ -502,7 +473,7 @@ elif menu_aktif == "05  Decision Support (Fuzzy)":
         st.markdown(f"""
         <div style="background-color:#FFFFFF; border-left:5px solid {warna_box}; border:1px solid #E2E8F0; padding:18px; border-radius:8px; margin-top:12px;">
             <div style="font-size:12px; color:#64748B; font-weight:600;">
-                MODEL AKTIF: {kode_model} &nbsp;|&nbsp; TOTAL ESTIMASI BEBAN: {total_beban:,} kW &nbsp;|&nbsp; TEMPERATUR: {temp_in:.1f} °C &nbsp;|&nbsp; SKOR FIS: {skor_fis:.2f} / 100
+                TOTAL ESTIMASI BEBAN KOTA: {total_beban:,} kW &nbsp;|&nbsp; TEMPERATUR: {temp_in:.1f} °C &nbsp;|&nbsp; SKOR FIS: {skor_fis:.2f} / 100
             </div>
             <div style="font-size:24px; font-weight:700; color:{warna_box}; margin:4px 0;">STATUS GRID: {status_fuzzy}</div>
             <div style="font-size:14px; color:#1E293B;"><strong>Tindakan Operasional:</strong> {saran}</div>
