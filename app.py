@@ -637,4 +637,8 @@ elif menu_aktif == "05  Decision Support (Fuzzy)":
             {"Rule": "R4", "Total Beban": "Sedang", "Temperatur": "Sejuk", "Kategori Risiko": "Normal", "Tindakan Sistem": "Operasi distribusi normal multi-zona"},
             {"Rule": "R5", "Total Beban": "Sedang", "Temperatur": "Sedang", "Kategori Risiko": "Normal", "Tindakan Sistem": "Operasi distribusi normal multi-zona"},
             {"Rule": "R6", "Total Beban": "Sedang", "Temperatur": "Panas", "Kategori Risiko": "High", "Tindakan Sistem": "Aktivasi cadangan berputar (spinning reserve)"},
-            {"Rule": "R7", "Total Beban": "Tinggi", "Temperatur": "Sejuk",
+            {"Rule": "R7", "Total Beban": "Tinggi", "Temperatur": "Sejuk", "Kategori Risiko": "High", "Tindakan Sistem": "Aktivasi cadangan berputar (spinning reserve)"},
+            {"Rule": "R8", "Total Beban": "Tinggi", "Temperatur": "Sedang", "Kategori Risiko": "High", "Tindakan Sistem": "Aktivasi cadangan berputar (spinning reserve)"},
+            {"Rule": "R9", "Total Beban": "Tinggi", "Temperatur": "Panas", "Kategori Risiko": "Critical Peak", "Tindakan Sistem": "Load shedding selektif & suplai puncak penuh"},
+        ])
+        st.dataframe(df_rules, use_container_width=True, hide_index=True)
