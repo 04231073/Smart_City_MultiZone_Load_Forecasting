@@ -17,13 +17,10 @@ st.set_page_config(
 
 st.markdown("""
 <style>
-    /* Latar belakang utama lembut di mata */
     .stApp {
         background-color: #F4F7FA;
         color: #1E293B;
     }
-
-    /* Styling Sidebar Kiri (Deep Slate Navy) */
     [data-testid="stSidebar"] {
         background-color: #1E293B;
         border-right: 1px solid #334155;
@@ -31,8 +28,6 @@ st.markdown("""
     [data-testid="stSidebar"] * {
         color: #F1F5F9 !important;
     }
-
-    /* Kartu KPI Header Dinamis */
     .kpi-card {
         background-color: #FFFFFF;
         border: 1px solid #E2E8F0;
@@ -60,8 +55,6 @@ st.markdown("""
         color: #0284C7;
         font-weight: 500;
     }
-
-    /* Styling Tab Tengah agar lebih bersih dan tegas */
     .stTabs [data-baseweb="tab-list"] {
         gap: 8px;
         background-color: #E2E8F0;
@@ -79,15 +72,6 @@ st.markdown("""
         background-color: #FFFFFF !important;
         color: #0284C7 !important;
         box-shadow: 0 1px 2px rgba(0,0,0,0.06);
-    }
-
-    /* Kontainer Panel Konten */
-    .content-box {
-        background-color: #FFFFFF;
-        border: 1px solid #E2E8F0;
-        border-radius: 8px;
-        padding: 20px;
-        margin-top: 10px;
     }
 </style>
 """, unsafe_allow_html=True)
@@ -118,14 +102,27 @@ def load_artifacts():
         artifacts["eval_d"] = pd.read_csv("eval_model_D.csv")
     if os.path.exists("eval_model_D_per_zona.csv"):
         artifacts["zona_d"] = pd.read_csv("eval_model_D_per_zona.csv")
+
+    # Memuat hasil evaluasi & forecasting semua seed Model B (2 Varian: Dengan & Tanpa Eliminasi)
+    files_b_eval = [
+        "eval_model_B_dengan_eliminasi_all_seeds.csv",
+        "eval_model_B_tanpa_eliminasi_all_seeds.csv"
+    ]
+    df_b_eval_list = [pd.read_csv(f) for f in files_b_eval if os.path.exists(f)]
+    if df_b_eval_list:
+        artifacts["eval_b_all"] = pd.concat(df_b_eval_list, ignore_index=True)
+
+    files_b_fc = [
+        "forecast_model_B_dengan_eliminasi_all_seeds.csv",
+        "forecast_model_B_tanpa_eliminasi_all_seeds.csv"
+    ]
+    df_b_fc_list = [pd.read_csv(f) for f in files_b_fc if os.path.exists(f)]
+    if df_b_fc_list:
+        artifacts["forecast_b_all"] = pd.concat(df_b_fc_list, ignore_index=True)
+
     return artifacts
 
 def hitung_fis_mamdani(total_beban, suhu):
-    """
-    Menghitung inferensi Fuzzy Mamdani (2 input: Total Beban & Temperatur)
-    menggunakan parameter persentil P10, P50, P90 data latih (36.590 baris)
-    dan 9 aturan basis pengetahuan sesuai Tabel 2.5 & Tabel 2.6 laporan.
-    """
     p_load = [50644.51, 71684.42, 97033.10]
     p_temp = [11.45, 19.23, 27.24]
     b_load_min, b_load_max = 36436.22, 135208.15
@@ -151,7 +148,6 @@ def hitung_fis_mamdani(total_beban, suhu):
         else:
             return (c - x) / (c - b)
 
-    # Derajat keanggotaan input
     mu_l_rendah = trapmf(total_beban, b_load_min - 1, b_load_min, p_load[0], p_load[1])
     mu_l_sedang = trimf(total_beban, p_load[0], p_load[1], p_load[2])
     mu_l_tinggi = trapmf(total_beban, p_load[1], p_load[2], b_load_max, b_load_max + 1)
@@ -160,24 +156,21 @@ def hitung_fis_mamdani(total_beban, suhu):
     mu_t_sedang = trimf(suhu, p_temp[0], p_temp[1], p_temp[2])
     mu_t_panas  = trapmf(suhu, p_temp[1], p_temp[2], b_temp_max, b_temp_max + 1)
 
-    # Evaluasi 9 aturan Mamdani (operator AND = min)
-    r1 = min(mu_l_rendah, mu_t_sejuk)   # Very Low
-    r2 = min(mu_l_rendah, mu_t_sedang)  # Very Low
-    r3 = min(mu_l_rendah, mu_t_panas)   # Normal
-    r4 = min(mu_l_sedang, mu_t_sejuk)   # Normal
-    r5 = min(mu_l_sedang, mu_t_sedang)  # Normal
-    r6 = min(mu_l_sedang, mu_t_panas)   # High
-    r7 = min(mu_l_tinggi, mu_t_sejuk)   # High
-    r8 = min(mu_l_tinggi, mu_t_sedang)  # High
-    r9 = min(mu_l_tinggi, mu_t_panas)   # Critical Peak
+    r1 = min(mu_l_rendah, mu_t_sejuk)
+    r2 = min(mu_l_rendah, mu_t_sedang)
+    r3 = min(mu_l_rendah, mu_t_panas)
+    r4 = min(mu_l_sedang, mu_t_sejuk)
+    r5 = min(mu_l_sedang, mu_t_sedang)
+    r6 = min(mu_l_sedang, mu_t_panas)
+    r7 = min(mu_l_tinggi, mu_t_sejuk)
+    r8 = min(mu_l_tinggi, mu_t_sedang)
+    r9 = min(mu_l_tinggi, mu_t_panas)
 
-    # Agregasi (operator OR = max) per himpunan output
     alpha_vlow = max(r1, r2)
     alpha_norm = max(r3, r4, r5)
     alpha_high = max(r6, r7, r8)
     alpha_crit = r9
 
-    # Defuzzifikasi Centroid pada semesta 0 - 100
     z = np.linspace(0, 100, 500)
     mf_vlow = np.minimum(alpha_vlow, [trapmf(val, -0.1, 0, 10, 30) for val in z])
     mf_norm = np.minimum(alpha_norm, [trimf(val, 20, 40, 60) for val in z])
@@ -230,7 +223,7 @@ with st.sidebar:
     st.caption("Kelompok 7 — Kecerdasan Buatan")
 
 # ==============================================================================
-# 4. HEADER DINAMIS (BERUBAH OTOMATIS MENGIKUTI MENU KIRI)
+# 4. HEADER DINAMIS
 # ==============================================================================
 header_context = {
     "01  Profiling & EDA": {
@@ -243,9 +236,9 @@ header_context = {
     },
     "02  Feature Selection (GA)": {
         "status": "18 Kandidat Fitur",
-        "status_sub": "Temporal Siklik + Lag + Cuaca",
-        "target": "10 Fitur Optimal",
-        "target_sub": "Reduksi Dimensi 44.4% (Seed 42)",
+        "status_sub": "Evaluasi Multi-Seed (42, 123, 2026)",
+        "target": "2 Varian Model B",
+        "target_sub": "Dengan Eliminasi vs Tanpa Eliminasi",
         "modul_val": "Modul 02",
         "modul_sub": "Seleksi Kromosom Algoritma Genetika"
     },
@@ -313,10 +306,6 @@ st.write("")
 # ==============================================================================
 # 5. KONTEN TENGAH BERDASARKAN MENU KIRI
 # ==============================================================================
-
-# ------------------------------------------------------------------------------
-# MODUL 01: PROFILING & EDA
-# ------------------------------------------------------------------------------
 if menu_aktif == "01  Profiling & EDA":
     sub1, sub2 = st.tabs(["Ringkasan Statistik & Sampel", "Pola Konsumsi Daya 3 Zona"])
 
@@ -347,39 +336,75 @@ if menu_aktif == "01  Profiling & EDA":
         )
         st.plotly_chart(fig_eda, use_container_width=True)
 
-# ------------------------------------------------------------------------------
-# MODUL 02: FEATURE SELECTION (GA)
-# ------------------------------------------------------------------------------
 elif menu_aktif == "02  Feature Selection (GA)":
-    sub1, sub2 = st.tabs(["Subset Fitur Terpilih (10 Fitur)", "Dampak Reduksi Fitur"])
+    sub1, sub2, sub3 = st.tabs([
+        "Perbandingan Semua Seed (2 Varian)",
+        "Forecasting Daya per Seed",
+        "Detail Fitur Terpilih & Tereliminasi"
+    ])
 
     with sub1:
-        st.markdown("#### Hasil Seleksi Fitur Terbaik Genetic Algorithm (Seed 42)")
-        fitur_ga_df = pd.DataFrame([
-            {"No": 1, "Nama Fitur": "Temperature", "Kategori": "Meteorologi", "Keterangan": "Suhu lingkungan kota (°C)"},
-            {"No": 2, "Nama Fitur": "diffuse flows", "Kategori": "Meteorologi", "Keterangan": "Radiasi matahari difus"},
-            {"No": 3, "Nama Fitur": "Hour_cos", "Kategori": "Temporal Siklik", "Keterangan": "Representasi kosinus jam (24 jam)"},
-            {"No": 4, "Nama Fitur": "DayOfWeek_sin", "Kategori": "Temporal Siklik", "Keterangan": "Representasi sinus hari dalam minggu"},
-            {"No": 5, "Nama Fitur": "DayOfWeek_cos", "Kategori": "Temporal Siklik", "Keterangan": "Representasi kosinus hari dalam minggu"},
-            {"No": 6, "Nama Fitur": "Z1_Lag_144", "Kategori": "Autoregresif Lag", "Keterangan": "Beban Zone 1 pada 24 jam sebelumnya"},
-            {"No": 7, "Nama Fitur": "Z2_Lag_1", "Kategori": "Autoregresif Lag", "Keterangan": "Beban Zone 2 pada 10 menit sebelumnya"},
-            {"No": 8, "Nama Fitur": "Z2_Lag_6", "Kategori": "Autoregresif Lag", "Keterangan": "Beban Zone 2 pada 1 jam sebelumnya"},
-            {"No": 9, "Nama Fitur": "Z3_Lag_6", "Kategori": "Autoregresif Lag", "Keterangan": "Beban Zone 3 pada 1 jam sebelumnya"},
-            {"No": 10, "Nama Fitur": "Z3_Lag_144", "Kategori": "Autoregresif Lag", "Keterangan": "Beban Zone 3 pada 24 jam sebelumnya"},
-        ])
-        st.dataframe(fitur_ga_df, use_container_width=True, hide_index=True)
+        st.markdown("#### Evaluasi Multi-Seed Model B: Dengan Eliminasi vs Tanpa Eliminasi")
+        if "eval_b_all" in art:
+            df_b = art["eval_b_all"]
+            st.dataframe(
+                df_b[["Varian", "Seed", "Jumlah_Fitur", "Val_MSE", "Test_RMSE_kW", "Test_MAE_kW", "Test_R2"]],
+                use_container_width=True, hide_index=True
+            )
+
+            df_b_plot = df_b.copy()
+            df_b_plot["Seed"] = df_b_plot["Seed"].astype(str)
+            fig_b_comp = px.bar(
+                df_b_plot, x="Seed", y="Test_RMSE_kW", color="Varian", barmode="group",
+                text_auto=".2f", color_discrete_sequence=["#0284C7", "#D97706"],
+                title="Perbandingan Error Prediksi Test RMSE (kW) Semua Seed: Dengan vs Tanpa Eliminasi"
+            )
+            fig_b_comp.update_layout(plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", height=360)
+            st.plotly_chart(fig_b_comp, use_container_width=True)
+        else:
+            st.warning("Unggah file `eval_model_B_dengan_eliminasi_all_seeds.csv` dan `eval_model_B_tanpa_eliminasi_all_seeds.csv` ke direktori aplikasi.")
 
     with sub2:
-        st.markdown("#### Perbandingan Sebelum vs Sesudah Seleksi Fitur GA")
-        col_g1, col_g2 = st.columns(2)
-        with col_g1:
-            st.info("**Model A (Tanpa GA — 9 Fitur Dasar):** Test RMSE = **4,904.75 kW** | Test R² = **-0.0680**")
-        with col_g2:
-            st.success("**Model B (Dengan GA — 10 Fitur Terpilih):** Test RMSE = **2,277.36 kW** | Test R² = **0.8144** (Error turun 53.6%)")
+        st.markdown("#### Visualisasi Hasil Forecasting Daya (Aktual vs Prediksi) per Seed")
+        if "forecast_b_all" in art:
+            df_fc = art["forecast_b_all"]
+            col_f1, col_f2, col_f3 = st.columns(3)
+            pilih_varian = col_f1.selectbox("Pilih Varian Model B:", df_fc["Varian"].unique())
+            pilih_seed = col_f2.selectbox("Pilih Seed Eksperimen:", sorted(df_fc["Seed"].unique()))
+            pilih_zona = col_f3.selectbox("Pilih Zona Distribusi:", ["Zone 1", "Zone 2", "Zone 3"])
 
-# ------------------------------------------------------------------------------
-# MODUL 03: PSO HYPERPARAMETER TUNING
-# ------------------------------------------------------------------------------
+            sub_fc = df_fc[(df_fc["Varian"] == pilih_varian) & (df_fc["Seed"] == pilih_seed)]
+            z_num = pilih_zona.split(" ")[1]
+
+            fig_fc = go.Figure()
+            fig_fc.add_trace(go.Scatter(
+                x=sub_fc["Step"], y=sub_fc[f"Actual_Z{z_num}_kW"],
+                mode="lines", name="Beban Aktual (kW)", line=dict(color="#1E293B", width=2)
+            ))
+            fig_fc.add_trace(go.Scatter(
+                x=sub_fc["Step"], y=sub_fc[f"Pred_Z{z_num}_kW"],
+                mode="lines", name=f"Prediksi {pilih_varian} (Seed {pilih_seed})",
+                line=dict(color="#0284C7", width=1.8, dash="dash")
+            ))
+            fig_fc.update_layout(
+                title=f"Forecasting Daya {pilih_zona} — {pilih_varian} (Seed {pilih_seed})",
+                xaxis_title="Langkah Waktu Uji (Interval 10 Menit)",
+                yaxis_title="Konsumsi Daya (kW)",
+                plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", height=380
+            )
+            st.plotly_chart(fig_fc, use_container_width=True)
+        else:
+            st.info("Unggah file `forecast_model_B_dengan_eliminasi_all_seeds.csv` dan `forecast_model_B_tanpa_eliminasi_all_seeds.csv` untuk melihat grafik per seed.")
+
+    with sub3:
+        st.markdown("#### Rincian Fitur Terpilih & Tereliminasi per Seed dan Varian")
+        if "eval_b_all" in art:
+            for _, row in art["eval_b_all"].iterrows():
+                with st.expander(f"{row['Varian']} — Seed {row['Seed']} ({row['Jumlah_Fitur']}/18 Fitur | RMSE: {row['Test_RMSE_kW']} kW)"):
+                    st.write(f"**Fitur Terpilih ({row['Jumlah_Fitur']}):** {row['Fitur_Terpilih']}")
+                    if "Fitur_Dieliminasi" in row:
+                        st.write(f"**Fitur Dieliminasi:** {row['Fitur_Dieliminasi']}")
+
 elif menu_aktif == "03  PSO Hyperparameter Tuning":
     sub1, sub2 = st.tabs(["Konfigurasi Optimal & Kurva Konvergensi", "Search Bounds & Parameter PSO"])
 
@@ -412,9 +437,6 @@ elif menu_aktif == "03  PSO Hyperparameter Tuning":
         st.dataframe(df_bounds, use_container_width=True, hide_index=True)
         st.caption("Konfigurasi Swarm: 4 Partikel | 4 Iterasi (Stopping Rule) | Inersia w = 0.5 | Kognitif c1 = 1.5 | Sosial c2 = 1.5")
 
-# ------------------------------------------------------------------------------
-# MODUL 04: FORECAST & COMPARISON
-# ------------------------------------------------------------------------------
 elif menu_aktif == "04  Forecast & Comparison":
     sub1, sub2 = st.tabs(["Matriks Perbandingan 4 Model", "Evaluasi Per Zona (Model C)"])
 
@@ -451,9 +473,6 @@ elif menu_aktif == "04  Forecast & Comparison":
         st.dataframe(df_zona_c, use_container_width=True, hide_index=True)
         st.caption("Model C memberikan keseimbangan akurasi terbaik di seluruh zona distribusi dan dipilih sebagai pemasok prediksi ke sistem Fuzzy.")
 
-# ------------------------------------------------------------------------------
-# MODUL 05: DECISION SUPPORT (FUZZY)
-# ------------------------------------------------------------------------------
 elif menu_aktif == "05  Decision Support (Fuzzy)":
     sub1, sub2 = st.tabs(["Simulasi Klasifikasi Beban Real-Time", "Parameter & 9 Aturan Mamdani"])
 
