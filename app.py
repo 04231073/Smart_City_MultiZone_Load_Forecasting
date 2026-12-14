@@ -106,6 +106,18 @@ def persistent_uploader(label, target_filename, key_widget):
         return df_up
     return st.session_state["uploaded_cache"].get(target_filename)
 
+def normalisasi_df_forecast(df):
+    """Menambahkan kolom Seed & Step otomatis jika file yang diunggah berformat single-seed (full_forecast)."""
+    if df is None or len(df) == 0:
+        return None
+    df = df.copy()
+    df.columns = [str(c).strip() for c in df.columns]
+    if "Seed" not in df.columns:
+        df["Seed"] = 42
+    if "Step" not in df.columns:
+        df["Step"] = np.arange(len(df))
+    return df
+
 def slice_window_ringan(df_sub, start_step, window_size):
     """Memotong rentang langkah waktu agar grafik tidak rapat dan ringan di-zoom/slide."""
     if df_sub is None or len(df_sub) == 0:
@@ -122,7 +134,7 @@ def render_window_controls(max_len, key_prefix):
         "3 Hari (432 Langkah — Renggang & Ringan)": 432,
         "7 Hari (1.008 Langkah — Standar)": 1008,
         "14 Hari (2.016 Langkah)": 2016,
-        "Semua Data Uji (7.698 Langkah)": max_len
+        f"Semua Data Uji ({max_len:,} Langkah)": max_len
     }
     pilihan = c_win1.selectbox("Lebar Jendela Waktu:", list(opsi_durasi.keys()), index=0, key=f"{key_prefix}_dur")
     win_size = opsi_durasi[pilihan]
@@ -187,6 +199,17 @@ def load_artifacts():
         data = read_csv_safe(fname)
         if data is not None:
             artifacts[key] = data
+
+    # Fallback jika yang tersedia di lokal/GitHub adalah file single-seed (full_forecast)
+    if "fc_c_all" not in artifacts:
+        fc_c_single = read_csv_safe("full_forecast_model_C.csv")
+        if fc_c_single is not None:
+            artifacts["fc_c_all"] = fc_c_single
+
+    if "fc_d_all" not in artifacts:
+        fc_d_single = read_csv_safe("full_forecast_model_D.csv")
+        if fc_d_single is not None:
+            artifacts["fc_d_all"] = fc_d_single
 
     df_eval_elim = read_csv_safe("eval_model_B_dengan_eliminasi_all_seeds.csv")
     df_eval_no_elim = read_csv_safe("eval_model_B_tanpa_eliminasi_all_seeds.csv")
@@ -324,14 +347,14 @@ header_context = {
         "status": "3 Dimensi Ruang Cari",
         "status_sub": "Hidden Units, Seq Length, LR",
         "target": "Forecasting & Tuning Model C",
-        "target_sub": "Evaluasi Multi-Seed (42, 123, 2026)",
+        "target_sub": "Evaluasi Multi-Seed / Full Test",
         "modul_val": "Model C",
         "modul_sub": "PSO + RNN (18 Fitur Lengkap)"
     },
     "04  Model D (GA + PSO + RNN)": {
-        "status": "Test Set (7,698 Sekuens)",
-        "status_sub": "Dari 7,842 Baris Uji (Seq Len 144)",
-        "target": "Komparasi 4 Model & Multi-Seed",
+        "status": "Test Set (7,842 Baris Uji)",
+        "status_sub": "Evaluasi Zona 1, Zona 2 & Zona 3",
+        "target": "Komparasi 4 Model & Forecasting",
         "target_sub": "Metrik RMSE, MAE, R² & Grafik Zona 1–3",
         "modul_val": "Model D",
         "modul_sub": "GA + PSO + RNN (10 Fitur GA)"
@@ -419,17 +442,17 @@ elif menu_aktif == "02  Feature Selection (GA)":
         "Detail Fitur Terpilih & Tereliminasi"
     ])
 
-    df_fc_elim = art.get("fc_b_elim")
-    df_fc_no_elim = art.get("fc_b_no_elim")
+    df_fc_elim = normalisasi_df_forecast(art.get("fc_b_elim"))
+    df_fc_no_elim = normalisasi_df_forecast(art.get("fc_b_no_elim"))
     df_b_eval = art.get("eval_b_all")
 
     if df_fc_elim is None or df_fc_no_elim is None or df_b_eval is None:
         with st.expander("Unggah File CSV Model B (Otomatis Tersimpan Selama Sesi Aktif)", expanded=True):
             st.caption("File yang sudah diunggah di sini tidak akan hilang meskipun Anda berpindah menu. Untuk permanen selamanya, unggah ke repositori GitHub Anda.")
             if df_fc_elim is None:
-                df_fc_elim = persistent_uploader("1. Prediksi Dengan Eliminasi (forecast_model_B_dengan_eliminasi_all_seeds.csv)", "forecast_model_B_dengan_eliminasi_all_seeds.csv", "u1")
+                df_fc_elim = normalisasi_df_forecast(persistent_uploader("1. Prediksi Dengan Eliminasi (forecast_model_B_dengan_eliminasi_all_seeds.csv)", "forecast_model_B_dengan_eliminasi_all_seeds.csv", "u1"))
             if df_fc_no_elim is None:
-                df_fc_no_elim = persistent_uploader("2. Prediksi Tanpa Eliminasi (forecast_model_B_tanpa_eliminasi_all_seeds.csv)", "forecast_model_B_tanpa_eliminasi_all_seeds.csv", "u2")
+                df_fc_no_elim = normalisasi_df_forecast(persistent_uploader("2. Prediksi Tanpa Eliminasi (forecast_model_B_tanpa_eliminasi_all_seeds.csv)", "forecast_model_B_tanpa_eliminasi_all_seeds.csv", "u2"))
             if df_b_eval is None:
                 f3_df = persistent_uploader("3. Metrik Dengan Eliminasi (eval_model_B_dengan_eliminasi_all_seeds.csv)", "eval_model_B_dengan_eliminasi_all_seeds.csv", "u3")
                 f4_df = persistent_uploader("4. Metrik Tanpa Eliminasi (eval_model_B_tanpa_eliminasi_all_seeds.csv)", "eval_model_B_tanpa_eliminasi_all_seeds.csv", "u4")
@@ -580,7 +603,7 @@ elif menu_aktif == "03  PSO Hyperparameter Tuning":
         "Search Bounds & Parameter PSO"
     ])
 
-    df_fc_c = art.get("fc_c_all")
+    df_fc_c = normalisasi_df_forecast(art.get("fc_c_all"))
     df_eval_c = art.get("eval_c_all")
 
     with sub_fc_c:
@@ -588,64 +611,69 @@ elif menu_aktif == "03  PSO Hyperparameter Tuning":
         st.caption("Konfigurasi Model C: 18 Fitur Lengkap | Sequence Length = 144 | Hidden Units = 96 | Learning Rate = 0.002065")
         if df_fc_c is None or df_eval_c is None:
             with st.expander("Unggah File CSV Hasil Colab Model C (Otomatis Tersimpan Selama Sesi Aktif)", expanded=True):
-                st.caption("Unggah 2 file CSV hasil cell Colab Model C di bawah ini (atau simpan permanen di GitHub Anda):")
+                st.caption("Mendukung file multi-seed (`forecast_model_C_all_seeds.csv`) maupun single-seed (`full_forecast_model_C.csv`):")
                 if df_fc_c is None:
-                    df_fc_c = persistent_uploader("1. File Prediksi Multi-Seed Model C: forecast_model_C_all_seeds.csv", "forecast_model_C_all_seeds.csv", "uc1")
+                    df_fc_c = normalisasi_df_forecast(persistent_uploader("1. File Prediksi Model C (forecast_model_C_all_seeds.csv / full_forecast_model_C.csv)", "forecast_model_C_all_seeds.csv", "uc1"))
                 if df_eval_c is None:
-                    df_eval_c = persistent_uploader("2. File Metrik Multi-Seed Model C: eval_model_C_all_seeds.csv", "eval_model_C_all_seeds.csv", "uc2")
+                    df_eval_c = persistent_uploader("2. File Metrik Multi-Seed Model C (Opsional): eval_model_C_all_seeds.csv", "eval_model_C_all_seeds.csv", "uc2")
 
         if df_fc_c is not None:
-            seeds_c = sorted(df_fc_c["Seed"].unique().tolist())
-            c_ctrl1, c_ctrl2 = st.columns([1.5, 1.5])
-            pilih_seeds_c = c_ctrl1.multiselect(
-                "Pilih Seed Model C yang Ditampilkan:",
-                options=seeds_c, default=seeds_c, key="c_seeds_ms"
-            )
-            tampilan_zona_c = c_ctrl2.radio(
-                "Tampilan Zona:",
-                ["Semua Zona (Zone 1, 2, 3)", "Zone 1 Saja", "Zone 2 Saja", "Zone 3 Saja"],
-                horizontal=True, key="c_zona_rad"
-            )
-
-            len_c_data = len(df_fc_c[df_fc_c["Seed"] == seeds_c[0]])
-            start_c, win_c = render_window_controls(len_c_data, "mod_c")
-
-            zona_target_list_c = [1, 2, 3] if tampilan_zona_c == "Semua Zona (Zone 1, 2, 3)" else [int(tampilan_zona_c.split(" ")[1])]
-            warna_c_seeds = {42: "#0284C7", 123: "#0D9488", 2026: "#D97706"}
-            palet_cadangan_c = ["#6366F1", "#E11D48", "#16A34A"]
-
-            for z_num in zona_target_list_c:
-                fig_c = go.Figure()
-                base_c = slice_window_ringan(df_fc_c[df_fc_c["Seed"] == seeds_c[0]], start_c, win_c)
-                x_axis_c = base_c["DateTime"] if "DateTime" in base_c.columns else base_c["Step"]
-
-                fig_c.add_trace(go.Scattergl(
-                    x=x_axis_c, y=base_c[f"Actual_Z{z_num}_kW"],
-                    mode="lines", name="Beban Aktual (kW)", line=dict(color="#0F172A", width=2.1)
-                ))
-                for idx_s, s_val in enumerate(pilih_seeds_c):
-                    sub_s = slice_window_ringan(df_fc_c[df_fc_c["Seed"] == s_val], start_c, win_c)
-                    w_col = warna_c_seeds.get(s_val, palet_cadangan_c[idx_s % len(palet_cadangan_c)])
-                    fig_c.add_trace(go.Scattergl(
-                        x=x_axis_c, y=sub_s[f"Pred_Z{z_num}_kW"],
-                        mode="lines", name=f"Model C (Seed {s_val})",
-                        line=dict(color=w_col, width=1.6, dash="dash")
-                    ))
-
-                fig_c.update_layout(
-                    title=f"Forecasting Model C (Semua Seed) — Zone {z_num}",
-                    xaxis_title="Waktu / Langkah Uji", yaxis_title="Konsumsi Daya (kW)",
-                    plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", height=390,
-                    margin=dict(l=20, r=20, t=42, b=20),
-                    legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+            kolom_wajib = {"Actual_Z1_kW", "Pred_Z1_kW", "Actual_Z2_kW", "Pred_Z2_kW", "Actual_Z3_kW", "Pred_Z3_kW"}
+            if not kolom_wajib.issubset(set(df_fc_c.columns)):
+                st.error(f"Format kolom CSV tidak sesuai. Kolom ditemukan: {list(df_fc_c.columns)}")
+            else:
+                seeds_c = sorted(df_fc_c["Seed"].unique().tolist())
+                c_ctrl1, c_ctrl2 = st.columns([1.5, 1.5])
+                pilih_seeds_c = c_ctrl1.multiselect(
+                    "Pilih Seed Model C yang Ditampilkan:",
+                    options=seeds_c, default=seeds_c, key="c_seeds_ms"
                 )
-                st.plotly_chart(fig_c, use_container_width=True)
+                tampilan_zona_c = c_ctrl2.radio(
+                    "Tampilan Zona:",
+                    ["Semua Zona (Zone 1, 2, 3)", "Zone 1 Saja", "Zone 2 Saja", "Zone 3 Saja"],
+                    horizontal=True, key="c_zona_rad"
+                )
 
-            if df_eval_c is not None:
-                st.markdown("#### Ringkasan Metrik Model C per Seed")
-                st.dataframe(df_eval_c, use_container_width=True, hide_index=True)
+                len_c_data = len(df_fc_c[df_fc_c["Seed"] == seeds_c[0]])
+                start_c, win_c = render_window_controls(len_c_data, "mod_c")
+
+                zona_target_list_c = [1, 2, 3] if tampilan_zona_c == "Semua Zona (Zone 1, 2, 3)" else [int(tampilan_zona_c.split(" ")[1])]
+                warna_c_seeds = {42: "#0284C7", 123: "#0D9488", 2026: "#D97706"}
+                palet_cadangan_c = ["#6366F1", "#E11D48", "#16A34A"]
+
+                for z_num in zona_target_list_c:
+                    fig_c = go.Figure()
+                    base_c = slice_window_ringan(df_fc_c[df_fc_c["Seed"] == seeds_c[0]], start_c, win_c)
+                    x_axis_c = base_c["DateTime"] if "DateTime" in base_c.columns else base_c["Step"]
+
+                    fig_c.add_trace(go.Scattergl(
+                        x=x_axis_c, y=base_c[f"Actual_Z{z_num}_kW"],
+                        mode="lines", name="Beban Aktual (kW)", line=dict(color="#0F172A", width=2.1)
+                    ))
+                    for idx_s, s_val in enumerate(pilih_seeds_c):
+                        sub_s = slice_window_ringan(df_fc_c[df_fc_c["Seed"] == s_val], start_c, win_c)
+                        w_col = warna_c_seeds.get(s_val, palet_cadangan_c[idx_s % len(palet_cadangan_c)])
+                        label_kurva = f"Model C (Seed {s_val})" if len(seeds_c) > 1 else "Prediksi Model C (PSO + RNN)"
+                        fig_c.add_trace(go.Scattergl(
+                            x=x_axis_c, y=sub_s[f"Pred_Z{z_num}_kW"],
+                            mode="lines", name=label_kurva,
+                            line=dict(color=w_col, width=1.6, dash="dash")
+                        ))
+
+                    fig_c.update_layout(
+                        title=f"Forecasting Model C — Zone {z_num}",
+                        xaxis_title="Waktu / Langkah Uji", yaxis_title="Konsumsi Daya (kW)",
+                        plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", height=390,
+                        margin=dict(l=20, r=20, t=42, b=20),
+                        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+                    )
+                    st.plotly_chart(fig_c, use_container_width=True)
+
+                if df_eval_c is not None:
+                    st.markdown("#### Ringkasan Metrik Model C per Seed")
+                    st.dataframe(df_eval_c, use_container_width=True, hide_index=True)
         else:
-            st.info("Unggah `forecast_model_C_all_seeds.csv` untuk menampilkan grafik interaktif Model C lintas seed untuk Zone 1, 2, dan 3.")
+            st.info("Unggah `forecast_model_C_all_seeds.csv` atau `full_forecast_model_C.csv` untuk menampilkan grafik interaktif Model C untuk Zone 1, 2, dan 3.")
 
     with sub1:
         st.markdown("#### Konfigurasi Optimal Model Utama (Model C — PSO + RNN)")
@@ -690,72 +718,77 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
         "Evaluasi Per Zona (Model C)"
     ])
 
-    df_fc_d = art.get("fc_d_all")
+    df_fc_d = normalisasi_df_forecast(art.get("fc_d_all"))
     df_eval_d = art.get("eval_d_all")
 
     with sub_fc_d:
-        st.markdown("#### Grafik Forecasting Model D (GA + PSO + RNN) Lintas Seed — Zona 1, Zona 2, dan Zona 3")
+        st.markdown("#### Grafik Forecasting Model D (GA + PSO + RNN) — Zona 1, Zona 2, dan Zona 3")
         st.caption("Konfigurasi Model D: 10 Fitur Seleksi GA | Sequence Length = 144 | Hidden Units = 64 | Learning Rate = 0.001361")
         if df_fc_d is None or df_eval_d is None:
             with st.expander("Unggah File CSV Hasil Colab Model D (Otomatis Tersimpan Selama Sesi Aktif)", expanded=True):
-                st.caption("Unggah 2 file CSV hasil cell Colab Model D di bawah ini (atau simpan permanen di GitHub Anda):")
+                st.caption("Mendukung file multi-seed (`forecast_model_D_all_seeds.csv`) maupun single-seed (`full_forecast_model_D.csv`):")
                 if df_fc_d is None:
-                    df_fc_d = persistent_uploader("1. File Prediksi Multi-Seed Model D: forecast_model_D_all_seeds.csv", "forecast_model_D_all_seeds.csv", "ud1")
+                    df_fc_d = normalisasi_df_forecast(persistent_uploader("1. File Prediksi Model D (forecast_model_D_all_seeds.csv / full_forecast_model_D.csv)", "forecast_model_D_all_seeds.csv", "ud1"))
                 if df_eval_d is None:
-                    df_eval_d = persistent_uploader("2. File Metrik Multi-Seed Model D: eval_model_D_all_seeds.csv", "eval_model_D_all_seeds.csv", "ud2")
+                    df_eval_d = persistent_uploader("2. File Metrik Multi-Seed Model D (Opsional): eval_model_D_all_seeds.csv", "eval_model_D_all_seeds.csv", "ud2")
 
         if df_fc_d is not None:
-            seeds_d = sorted(df_fc_d["Seed"].unique().tolist())
-            d_ctrl1, d_ctrl2 = st.columns([1.5, 1.5])
-            pilih_seeds_d = d_ctrl1.multiselect(
-                "Pilih Seed Model D yang Ditampilkan:",
-                options=seeds_d, default=seeds_d, key="d_seeds_ms"
-            )
-            tampilan_zona_d = d_ctrl2.radio(
-                "Tampilan Zona:",
-                ["Semua Zona (Zone 1, 2, 3)", "Zone 1 Saja", "Zone 2 Saja", "Zone 3 Saja"],
-                horizontal=True, key="d_zona_rad"
-            )
-
-            len_d_data = len(df_fc_d[df_fc_d["Seed"] == seeds_d[0]])
-            start_d, win_d = render_window_controls(len_d_data, "mod_d")
-
-            zona_target_list = [1, 2, 3] if tampilan_zona_d == "Semua Zona (Zone 1, 2, 3)" else [int(tampilan_zona_d.split(" ")[1])]
-            warna_d_seeds = {42: "#0284C7", 123: "#0D9488", 2026: "#D97706"}
-            palet_cadangan = ["#6366F1", "#E11D48", "#16A34A"]
-
-            for z_num in zona_target_list:
-                fig_d = go.Figure()
-                base_d = slice_window_ringan(df_fc_d[df_fc_d["Seed"] == seeds_d[0]], start_d, win_d)
-                x_axis_d = base_d["DateTime"] if "DateTime" in base_d.columns else base_d["Step"]
-
-                fig_d.add_trace(go.Scattergl(
-                    x=x_axis_d, y=base_d[f"Actual_Z{z_num}_kW"],
-                    mode="lines", name="Beban Aktual (kW)", line=dict(color="#0F172A", width=2.1)
-                ))
-                for idx_s, s_val in enumerate(pilih_seeds_d):
-                    sub_s = slice_window_ringan(df_fc_d[df_fc_d["Seed"] == s_val], start_d, win_d)
-                    w_col = warna_d_seeds.get(s_val, palet_cadangan[idx_s % len(palet_cadangan)])
-                    fig_d.add_trace(go.Scattergl(
-                        x=x_axis_d, y=sub_s[f"Pred_Z{z_num}_kW"],
-                        mode="lines", name=f"Model D (Seed {s_val})",
-                        line=dict(color=w_col, width=1.6, dash="dash")
-                    ))
-
-                fig_d.update_layout(
-                    title=f"Forecasting Model D (Semua Seed) — Zone {z_num}",
-                    xaxis_title="Waktu / Langkah Uji", yaxis_title="Konsumsi Daya (kW)",
-                    plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", height=390,
-                    margin=dict(l=20, r=20, t=42, b=20),
-                    legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+            kolom_wajib = {"Actual_Z1_kW", "Pred_Z1_kW", "Actual_Z2_kW", "Pred_Z2_kW", "Actual_Z3_kW", "Pred_Z3_kW"}
+            if not kolom_wajib.issubset(set(df_fc_d.columns)):
+                st.error(f"Format kolom CSV tidak sesuai. Kolom ditemukan: {list(df_fc_d.columns)}")
+            else:
+                seeds_d = sorted(df_fc_d["Seed"].unique().tolist())
+                d_ctrl1, d_ctrl2 = st.columns([1.5, 1.5])
+                pilih_seeds_d = d_ctrl1.multiselect(
+                    "Pilih Seed Model D yang Ditampilkan:",
+                    options=seeds_d, default=seeds_d, key="d_seeds_ms"
                 )
-                st.plotly_chart(fig_d, use_container_width=True)
+                tampilan_zona_d = d_ctrl2.radio(
+                    "Tampilan Zona:",
+                    ["Semua Zona (Zone 1, 2, 3)", "Zone 1 Saja", "Zone 2 Saja", "Zone 3 Saja"],
+                    horizontal=True, key="d_zona_rad"
+                )
 
-            if df_eval_d is not None:
-                st.markdown("#### Ringkasan Metrik Model D per Seed")
-                st.dataframe(df_eval_d, use_container_width=True, hide_index=True)
+                len_d_data = len(df_fc_d[df_fc_d["Seed"] == seeds_d[0]])
+                start_d, win_d = render_window_controls(len_d_data, "mod_d")
+
+                zona_target_list = [1, 2, 3] if tampilan_zona_d == "Semua Zona (Zone 1, 2, 3)" else [int(tampilan_zona_d.split(" ")[1])]
+                warna_d_seeds = {42: "#0284C7", 123: "#0D9488", 2026: "#D97706"}
+                palet_cadangan = ["#6366F1", "#E11D48", "#16A34A"]
+
+                for z_num in zona_target_list:
+                    fig_d = go.Figure()
+                    base_d = slice_window_ringan(df_fc_d[df_fc_d["Seed"] == seeds_d[0]], start_d, win_d)
+                    x_axis_d = base_d["DateTime"] if "DateTime" in base_d.columns else base_d["Step"]
+
+                    fig_d.add_trace(go.Scattergl(
+                        x=x_axis_d, y=base_d[f"Actual_Z{z_num}_kW"],
+                        mode="lines", name="Beban Aktual (kW)", line=dict(color="#0F172A", width=2.1)
+                    ))
+                    for idx_s, s_val in enumerate(pilih_seeds_d):
+                        sub_s = slice_window_ringan(df_fc_d[df_fc_d["Seed"] == s_val], start_d, win_d)
+                        w_col = warna_d_seeds.get(s_val, palet_cadangan[idx_s % len(palet_cadangan)])
+                        label_kurva = f"Model D (Seed {s_val})" if len(seeds_d) > 1 else "Prediksi Model D (GA + PSO + RNN)"
+                        fig_d.add_trace(go.Scattergl(
+                            x=x_axis_d, y=sub_s[f"Pred_Z{z_num}_kW"],
+                            mode="lines", name=label_kurva,
+                            line=dict(color=w_col, width=1.6, dash="dash")
+                        ))
+
+                    fig_d.update_layout(
+                        title=f"Forecasting Model D — Zone {z_num}",
+                        xaxis_title="Waktu / Langkah Uji", yaxis_title="Konsumsi Daya (kW)",
+                        plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", height=390,
+                        margin=dict(l=20, r=20, t=42, b=20),
+                        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+                    )
+                    st.plotly_chart(fig_d, use_container_width=True)
+
+                if df_eval_d is not None:
+                    st.markdown("#### Ringkasan Metrik Model D per Seed")
+                    st.dataframe(df_eval_d, use_container_width=True, hide_index=True)
         else:
-            st.info("Unggah `forecast_model_D_all_seeds.csv` untuk menampilkan grafik interaktif Model D lintas seed untuk Zone 1, 2, dan 3.")
+            st.info("Unggah `forecast_model_D_all_seeds.csv` atau `full_forecast_model_D.csv` untuk menampilkan grafik interaktif Model D untuk Zone 1, 2, dan 3.")
 
     with sub1:
         st.markdown("#### Komparasi Objektif 4 Konfigurasi Eksperimen")
