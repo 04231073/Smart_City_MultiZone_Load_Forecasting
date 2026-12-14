@@ -736,25 +736,34 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
     df_fc_d_no_elim = normalisasi_df_forecast(art.get("fc_d_no_elim"))
     df_d_eval = art.get("eval_d_all")
 
-    if df_fc_d_elim is None or df_fc_d_no_elim is None or df_d_eval is None:
-        with st.expander("Unggah File CSV Model D (Otomatis Tersimpan Selama Sesi Aktif)", expanded=True):
-            st.caption("File yang sudah diunggah di sini tidak akan hilang meskipun Anda berpindah menu. Untuk permanen selamanya, unggah ke repositori GitHub Anda.")
-            if df_fc_d_elim is None:
-                df_fc_d_elim = normalisasi_df_forecast(persistent_uploader(
-                    "1. Prediksi Dengan Eliminasi (forecast_model_D_dengan_eliminasi_all_seeds.csv / full_forecast_model_D.csv)",
-                    "forecast_model_D_dengan_eliminasi_all_seeds.csv", "ud_elim"
-                ))
-            if df_fc_d_no_elim is None:
-                df_fc_d_no_elim = normalisasi_df_forecast(persistent_uploader(
-                    "2. Prediksi Tanpa Eliminasi (forecast_model_D_tanpa_eliminasi_all_seeds.csv / forecast_model_C_all_seeds.csv)",
-                    "forecast_model_D_tanpa_eliminasi_all_seeds.csv", "ud_noelim"
-                ))
-            if df_d_eval is None:
-                fd3 = persistent_uploader("3. Metrik Dengan Eliminasi (eval_model_D_dengan_eliminasi_all_seeds.csv)", "eval_model_D_dengan_eliminasi_all_seeds.csv", "ud_ev_elim")
-                fd4 = persistent_uploader("4. Metrik Tanpa Eliminasi (eval_model_D_tanpa_eliminasi_all_seeds.csv)", "eval_model_D_tanpa_eliminasi_all_seeds.csv", "ud_ev_noelim")
-                eval_d_uploaded = [d for d in [fd3, fd4] if d is not None]
-                if eval_d_uploaded:
-                    df_d_eval = pd.concat(eval_d_uploaded, ignore_index=True)
+    # Cek apakah file multi-seed sudah lengkap (punya > 1 seed dan kedua varian evaluasi)
+    punya_multiseed_fc = (
+        df_fc_d_elim is not None and df_fc_d_no_elim is not None
+        and df_fc_d_elim["Seed"].nunique() > 1 and df_fc_d_no_elim["Seed"].nunique() > 1
+    )
+    punya_multiseed_eval = (
+        df_d_eval is not None and len(df_d_eval) > 0
+        and df_d_eval["Seed"].nunique() > 1
+        and ("Varian" in df_d_eval.columns and df_d_eval["Varian"].nunique() > 1)
+    )
+
+    with st.expander("Unggah / Timpa File CSV Model D Multi-Seed (Tersimpan Otomatis di Sesi)", expanded=(not punya_multiseed_fc or not punya_multiseed_eval)):
+        st.caption("Unggah ke-4 file multi-seed di bawah ini untuk menimpa data single-seed bawaan dan menampilkan seluruh Seed (42, 123, 2026) serta perbandingan Dengan vs Tanpa Eliminasi.")
+        u_col1, u_col2 = st.columns(2)
+        with u_col1:
+            up_fc_de = persistent_uploader("1. Prediksi Dengan Eliminasi (forecast_model_D_dengan_eliminasi_all_seeds.csv)", "forecast_model_D_dengan_eliminasi_all_seeds.csv", "ud_elim")
+            up_ev_de = persistent_uploader("3. Metrik Dengan Eliminasi (eval_model_D_dengan_eliminasi_all_seeds.csv)", "eval_model_D_dengan_eliminasi_all_seeds.csv", "ud_ev_elim")
+        with u_col2:
+            up_fc_dne = persistent_uploader("2. Prediksi Tanpa Eliminasi (forecast_model_D_tanpa_eliminasi_all_seeds.csv)", "forecast_model_D_tanpa_eliminasi_all_seeds.csv", "ud_noelim")
+            up_ev_dne = persistent_uploader("4. Metrik Tanpa Eliminasi (eval_model_D_tanpa_eliminasi_all_seeds.csv)", "eval_model_D_tanpa_eliminasi_all_seeds.csv", "ud_ev_noelim")
+
+        if up_fc_de is not None:
+            df_fc_d_elim = normalisasi_df_forecast(up_fc_de)
+        if up_fc_dne is not None:
+            df_fc_d_no_elim = normalisasi_df_forecast(up_fc_dne)
+        eval_d_list = [d for d in [up_ev_de, up_ev_dne] if d is not None]
+        if eval_d_list:
+            df_d_eval = pd.concat(eval_d_list, ignore_index=True)
 
     with sub1:
         st.markdown("#### Grafik Hasil Forecasting Daya Model D: Dengan Eliminasi vs Tanpa Eliminasi")
@@ -773,7 +782,7 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
             )
             z_num = pilih_zona_d.split(" ")[1]
 
-            ref_df_d = df_fc_d_elim if df_fc_d_elim is not None else df_fc_d_no_elim
+            ref_df_d = df_fc_d_elim if (df_fc_d_elim is not None and pilih_seed_d in df_fc_d_elim["Seed"].values) else df_fc_d_no_elim
             len_seed_data_d = len(ref_df_d[ref_df_d["Seed"] == pilih_seed_d])
             start_idx_d, win_size_d = render_window_controls(len_seed_data_d, "mod_d_comp")
 
@@ -817,8 +826,7 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
                     st.plotly_chart(fig_dne, use_container_width=True)
             else:
                 fig_ov_d = go.Figure()
-                base_df_d = df_fc_d_elim if df_fc_d_elim is not None else df_fc_d_no_elim
-                sub_base_d = slice_window_ringan(base_df_d[base_df_d["Seed"] == pilih_seed_d], start_idx_d, win_size_d)
+                sub_base_d = slice_window_ringan(ref_df_d[ref_df_d["Seed"] == pilih_seed_d], start_idx_d, win_size_d)
                 fig_ov_d.add_trace(go.Scattergl(
                     x=sub_base_d["Step"], y=sub_base_d[f"Actual_Z{z_num}_kW"],
                     mode="lines", name="Beban Aktual (kW)", line=dict(color="#0F172A", width=2.2)
@@ -845,8 +853,7 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
             with st.expander(f"Lihat Ringkasan Semua Zona (Zone 1, 2, 3) — Seed {pilih_seed_d}", expanded=False):
                 for z_i in range(1, 4):
                     fig_zd = go.Figure()
-                    b_df_d = df_fc_d_elim if df_fc_d_elim is not None else df_fc_d_no_elim
-                    s_bd = slice_window_ringan(b_df_d[b_df_d["Seed"] == pilih_seed_d], start_idx_d, win_size_d)
+                    s_bd = slice_window_ringan(ref_df_d[ref_df_d["Seed"] == pilih_seed_d], start_idx_d, win_size_d)
                     fig_zd.add_trace(go.Scattergl(x=s_bd["Step"], y=s_bd[f"Actual_Z{z_i}_kW"], mode="lines", name="Aktual", line=dict(color="#0F172A", width=1.8)))
                     if df_fc_d_elim is not None and pilih_seed_d in df_fc_d_elim["Seed"].values:
                         s_de = slice_window_ringan(df_fc_d_elim[df_fc_d_elim["Seed"] == pilih_seed_d], start_idx_d, win_size_d)
@@ -866,21 +873,22 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
 
     with sub2:
         st.markdown("#### Evaluasi Multi-Seed Model D: Dengan Eliminasi vs Tanpa Eliminasi")
-        if df_d_eval is not None:
+        if df_d_eval is not None and len(df_d_eval) > 0:
             kolom_tampil_d = [c for c in ["Varian", "Seed", "Jumlah_Fitur", "Val_MSE", "Test_RMSE_kW", "Test_MAE_kW", "Test_R2"] if c in df_d_eval.columns]
             st.dataframe(df_d_eval[kolom_tampil_d], use_container_width=True, hide_index=True)
 
             df_d_plot = df_d_eval.copy()
-            df_d_plot["Seed"] = df_d_plot["Seed"].astype(str)
+            df_d_plot["Seed"] = "Seed " + df_d_plot["Seed"].astype(str)
             fig_d_comp = px.bar(
                 df_d_plot, x="Seed", y="Test_RMSE_kW", color="Varian", barmode="group",
                 text_auto=".2f", color_discrete_sequence=["#0284C7", "#D97706"],
                 title="Perbandingan Error Prediksi Test RMSE (kW) Semua Seed: Dengan vs Tanpa Eliminasi"
             )
+            fig_d_comp.update_xaxes(type="category")
             fig_d_comp.update_layout(plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", height=400)
             st.plotly_chart(fig_d_comp, use_container_width=True)
         else:
-            st.info("File `eval_model_D_dengan_eliminasi_all_seeds.csv` dan `eval_model_D_tanpa_eliminasi_all_seeds.csv` belum tersedia.")
+            st.info("Unggah kedua file `eval_model_D_dengan_eliminasi_all_seeds.csv` dan `eval_model_D_tanpa_eliminasi_all_seeds.csv` melalui panel di atas.")
 
     with sub3:
         st.markdown("#### Rincian Fitur Terpilih & Tereliminasi per Seed dan Varian (Model D)")
@@ -904,8 +912,10 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
             test_r2_c = 0.8350
 
         if df_d_eval is not None and "Test_RMSE_kW" in df_d_eval.columns:
-            test_rmse_d = round(float(df_d_eval["Test_RMSE_kW"].mean()), 2)
-            test_r2_d = round(float(df_d_eval["Test_R2"].mean()), 4)
+            df_d_only = df_d_eval[df_d_eval["Varian"].str.contains("Dengan Eliminasi", na=False)] if "Varian" in df_d_eval.columns else df_d_eval
+            ref_eval_d = df_d_only if len(df_d_only) > 0 else df_d_eval
+            test_rmse_d = round(float(ref_eval_d["Test_RMSE_kW"].mean()), 2)
+            test_r2_d = round(float(ref_eval_d["Test_R2"].mean()), 4)
         else:
             test_rmse_d = float(art["eval_d"]["Test RMSE (kW)"].iloc[0]) if "eval_d" in art else 2651.78
             test_r2_d = float(art["eval_d"]["Test R2"].iloc[0]) if "eval_d" in art else 0.7350
