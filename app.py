@@ -78,8 +78,14 @@ st.markdown("""
 
 GITHUB_RAW_BASE = "https://raw.githubusercontent.com/04231073/Smart_City_MultiZone_Load_Forecasting/main"
 
+# Simpan file unggahan di session_state agar TIDAK HILANG saat berpindah menu
+if "uploaded_cache" not in st.session_state:
+    st.session_state["uploaded_cache"] = {}
+
 def read_csv_safe(filename):
-    """Membaca CSV dari lokal terlebih dahulu, lalu GitHub Raw tanpa memicu crash."""
+    """Membaca CSV dari session_state, lalu lokal, lalu GitHub Raw tanpa crash."""
+    if filename in st.session_state["uploaded_cache"]:
+        return st.session_state["uploaded_cache"][filename]
     if os.path.exists(filename):
         try:
             return pd.read_csv(filename)
@@ -90,6 +96,48 @@ def read_csv_safe(filename):
         return pd.read_csv(url)
     except Exception:
         return None
+
+def persistent_uploader(label, target_filename, key_widget):
+    """Uploader yang menyimpan hasil baca CSV ke session_state lintas halaman."""
+    up = st.file_uploader(label, type=["csv"], key=key_widget)
+    if up is not None:
+        df_up = pd.read_csv(up)
+        st.session_state["uploaded_cache"][target_filename] = df_up
+        return df_up
+    return st.session_state["uploaded_cache"].get(target_filename)
+
+def slice_window_ringan(df_sub, start_step, window_size):
+    """Memotong rentang langkah waktu agar grafik tidak rapat dan ringan di-zoom/slide."""
+    if df_sub is None or len(df_sub) == 0:
+        return df_sub
+    if window_size >= len(df_sub):
+        return df_sub
+    end_step = min(start_step + window_size, len(df_sub))
+    return df_sub.iloc[start_step:end_step]
+
+def render_window_controls(max_len, key_prefix):
+    """Kontrol interaktif rentang tampilan langkah waktu agar kurva terlihat jelas & ringan."""
+    c_win1, c_win2 = st.columns([1.2, 2.0])
+    opsi_durasi = {
+        "3 Hari (432 Langkah — Renggang & Ringan)": 432,
+        "7 Hari (1.008 Langkah — Standar)": 1008,
+        "14 Hari (2.016 Langkah)": 2016,
+        "Semua Data Uji (7.698 Langkah)": max_len
+    }
+    pilihan = c_win1.selectbox("Lebar Jendela Waktu:", list(opsi_durasi.keys()), index=0, key=f"{key_prefix}_dur")
+    win_size = opsi_durasi[pilihan]
+    if win_size < max_len:
+        max_start = max(0, max_len - win_size)
+        start_idx = c_win2.slider(
+            "Geser Posisi Awal Langkah Waktu Uji:",
+            min_value=0, max_value=max_start, value=0, step=144,
+            key=f"{key_prefix}_start",
+            help="Geser untuk melihat bagian hari lain tanpa membuat grafik padat atau berat."
+        )
+    else:
+        start_idx = 0
+        c_win2.info("Menampilkan seluruh periode uji. Gunakan lebar 3 atau 7 hari agar grafik jauh lebih ringan dan renggang.")
+    return start_idx, win_size
 
 # ==============================================================================
 # 2. PEMUATAN DATA, ARTEFAK EKSPERIMEN & FUNGSI INFERENSI FUZZY MAMDANI
@@ -116,7 +164,6 @@ def load_dataset():
     df["DateTime"] = pd.to_datetime(df["DateTime"], errors="coerce")
     return df.dropna(subset=["DateTime"]).sort_values("DateTime").reset_index(drop=True)
 
-@st.cache_data
 def load_artifacts():
     artifacts = {}
     if os.path.exists("model_D_config.json"):
@@ -132,6 +179,8 @@ def load_artifacts():
         ("zona_d", "eval_model_D_per_zona.csv"),
         ("fc_b_elim", "forecast_model_B_dengan_eliminasi_all_seeds.csv"),
         ("fc_b_no_elim", "forecast_model_B_tanpa_eliminasi_all_seeds.csv"),
+        ("fc_c_all", "forecast_model_C_all_seeds.csv"),
+        ("eval_c_all", "eval_model_C_all_seeds.csv"),
     ]:
         data = read_csv_safe(fname)
         if data is not None:
@@ -241,6 +290,10 @@ with st.sidebar:
     st.caption("Model C — PSO + RNN (18 Fitur)")
     st.caption("Integrasi: FIS Mamdani (2 Input, 9 Rule)")
 
+    if st.session_state["uploaded_cache"]:
+        st.markdown("---")
+        st.success(f"{len(st.session_state['uploaded_cache'])} file CSV tersimpan di memori sesi.")
+
     st.markdown("---")
     st.caption("Protokol Split: 70% Train | 15% Val | 15% Test")
     st.caption("Kelompok 7 — Kecerdasan Buatan")
@@ -276,8 +329,8 @@ header_context = {
     "04  Forecast & Comparison": {
         "status": "Test Set (7,698 Sekuens)",
         "status_sub": "Dari 7,842 Baris Uji (Seq Len 144)",
-        "target": "Komparasi 4 Model",
-        "target_sub": "Metrik RMSE, MAE, R² & Waktu",
+        "target": "Komparasi 4 Model & Multi-Seed",
+        "target_sub": "Metrik RMSE, MAE, R² & Grafik Zona 1–3",
         "modul_val": "Model C",
         "modul_sub": "PSO + RNN (Arsitektur Terbaik)"
     },
@@ -346,7 +399,7 @@ if menu_aktif == "01  Profiling & EDA":
         fig_eda = go.Figure()
         colors = ["#0284C7", "#0D9488", "#6366F1"]
         for idx, z_col in enumerate(["Zone 1 Power Consumption", "Zone 2 Power Consumption", "Zone 3 Power Consumption"]):
-            fig_eda.add_trace(go.Scatter(
+            fig_eda.add_trace(go.Scattergl(
                 x=df["DateTime"].iloc[:1000], y=df[z_col].iloc[:1000],
                 mode="lines", name=f"Zone {idx+1}", line=dict(color=colors[idx], width=1.8)
             ))
@@ -368,30 +421,23 @@ elif menu_aktif == "02  Feature Selection (GA)":
     df_fc_no_elim = art.get("fc_b_no_elim")
     df_b_eval = art.get("eval_b_all")
 
-    # TAMPILAN UPLOADER PER BARIS (FULL WIDTH) JIKA FILE BELUM ADA DI GITHUB
+    # UPLOADER PERSISTENT (TETAP TERSIMPAN SAAT PINDAH MENU)
     if df_fc_elim is None or df_fc_no_elim is None or df_b_eval is None:
-        with st.expander("Unggah File CSV Hasil Colab (Tampilan Lebar Penuh Per Baris)", expanded=True):
-            st.caption("Tip: Unggah ke-4 file CSV ini ke repositori GitHub Anda agar dashboard langsung memuatnya otomatis tanpa perlu upload manual.")
-            
+        with st.expander("Unggah File CSV Model B (Otomatis Tersimpan Selama Sesi Aktif)", expanded=True):
+            st.caption("File yang sudah diunggah di sini tidak akan hilang meskipun Anda berpindah menu. Untuk permanen selamanya, unggah ke repositori GitHub Anda.")
             if df_fc_elim is None:
-                f1 = st.file_uploader("1. File Prediksi Dengan Eliminasi: forecast_model_B_dengan_eliminasi_all_seeds.csv", type=["csv"], key="u1")
-                if f1 is not None:
-                    df_fc_elim = pd.read_csv(f1)
-            
+                df_fc_elim = persistent_uploader("1. Prediksi Dengan Eliminasi (forecast_model_B_dengan_eliminasi_all_seeds.csv)", "forecast_model_B_dengan_eliminasi_all_seeds.csv", "u1")
             if df_fc_no_elim is None:
-                f2 = st.file_uploader("2. File Prediksi Tanpa Eliminasi: forecast_model_B_tanpa_eliminasi_all_seeds.csv", type=["csv"], key="u2")
-                if f2 is not None:
-                    df_fc_no_elim = pd.read_csv(f2)
-            
+                df_fc_no_elim = persistent_uploader("2. Prediksi Tanpa Eliminasi (forecast_model_B_tanpa_eliminasi_all_seeds.csv)", "forecast_model_B_tanpa_eliminasi_all_seeds.csv", "u2")
             if df_b_eval is None:
-                f3 = st.file_uploader("3. File Metrik Dengan Eliminasi: eval_model_B_dengan_eliminasi_all_seeds.csv", type=["csv"], key="u3")
-                f4 = st.file_uploader("4. File Metrik Tanpa Eliminasi: eval_model_B_tanpa_eliminasi_all_seeds.csv", type=["csv"], key="u4")
-                eval_uploaded = [pd.read_csv(x) for x in [f3, f4] if x is not None]
+                f3_df = persistent_uploader("3. Metrik Dengan Eliminasi (eval_model_B_dengan_eliminasi_all_seeds.csv)", "eval_model_B_dengan_eliminasi_all_seeds.csv", "u3")
+                f4_df = persistent_uploader("4. Metrik Tanpa Eliminasi (eval_model_B_tanpa_eliminasi_all_seeds.csv)", "eval_model_B_tanpa_eliminasi_all_seeds.csv", "u4")
+                eval_uploaded = [d for d in [f3_df, f4_df] if d is not None]
                 if eval_uploaded:
                     df_b_eval = pd.concat(eval_uploaded, ignore_index=True)
 
     with sub1:
-        st.markdown("#### Grafik Hasil Forecasting Daya: Dengan Eliminasi vs Tanpa Eliminasi")
+        st.markdown("#### Grafik Hasil Forecasting Daya Model B: Dengan Eliminasi vs Tanpa Eliminasi")
         if df_fc_elim is not None or df_fc_no_elim is not None:
             seeds_e = df_fc_elim["Seed"].unique().tolist() if df_fc_elim is not None else []
             seeds_ne = df_fc_no_elim["Seed"].unique().tolist() if df_fc_no_elim is not None else []
@@ -402,100 +448,100 @@ elif menu_aktif == "02  Feature Selection (GA)":
             pilih_zona = ctrl2.selectbox("Pilih Zona Distribusi:", ["Zone 1", "Zone 2", "Zone 3"], key="ga_zona_sel")
             mode_tampil = ctrl3.radio(
                 "Tata Letak Grafik:",
-                ["Susun ke Bawah (Besar & Lebar)", "Gabungan Overlay (1 Grafik)"],
+                ["Gabungan Overlay (1 Grafik)", "Susun ke Bawah (Terpisah)"],
                 horizontal=True
             )
             z_num = pilih_zona.split(" ")[1]
 
-            if mode_tampil == "Susun ke Bawah (Besar & Lebar)":
+            # Kontrol Jendela Waktu agar tidak rapat & tidak berat
+            ref_df = df_fc_elim if df_fc_elim is not None else df_fc_no_elim
+            len_seed_data = len(ref_df[ref_df["Seed"] == pilih_seed])
+            start_idx, win_size = render_window_controls(len_seed_data, "mod_b")
+
+            if mode_tampil == "Susun ke Bawah (Terpisah)":
                 st.markdown(f"**1. Varian Dengan Eliminasi (GA Selection) — {pilih_zona} (Seed {pilih_seed})**")
                 if df_fc_elim is not None and pilih_seed in df_fc_elim["Seed"].values:
-                    sub_e = df_fc_elim[df_fc_elim["Seed"] == pilih_seed]
+                    sub_e = slice_window_ringan(df_fc_elim[df_fc_elim["Seed"] == pilih_seed], start_idx, win_size)
                     fig_e = go.Figure()
-                    fig_e.add_trace(go.Scatter(
+                    fig_e.add_trace(go.Scattergl(
                         x=sub_e["Step"], y=sub_e[f"Actual_Z{z_num}_kW"],
                         mode="lines", name="Beban Aktual (kW)", line=dict(color="#0F172A", width=2)
                     ))
-                    fig_e.add_trace(go.Scatter(
+                    fig_e.add_trace(go.Scattergl(
                         x=sub_e["Step"], y=sub_e[f"Pred_Z{z_num}_kW"],
                         mode="lines", name="Prediksi Dengan Eliminasi", line=dict(color="#0284C7", width=1.8, dash="dash")
                     ))
                     fig_e.update_layout(
                         xaxis_title="Langkah Waktu Uji (10 Menit)", yaxis_title="Daya (kW)",
-                        plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", height=400,
+                        plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", height=380,
                         margin=dict(l=20, r=20, t=30, b=20)
                     )
                     st.plotly_chart(fig_e, use_container_width=True)
-                else:
-                    st.info("Data grafik Dengan Eliminasi untuk seed ini belum tersedia.")
 
                 st.markdown(f"**2. Varian Tanpa Eliminasi (18 Fitur Penuh) — {pilih_zona} (Seed {pilih_seed})**")
                 if df_fc_no_elim is not None and pilih_seed in df_fc_no_elim["Seed"].values:
-                    sub_ne = df_fc_no_elim[df_fc_no_elim["Seed"] == pilih_seed]
+                    sub_ne = slice_window_ringan(df_fc_no_elim[df_fc_no_elim["Seed"] == pilih_seed], start_idx, win_size)
                     fig_ne = go.Figure()
-                    fig_ne.add_trace(go.Scatter(
+                    fig_ne.add_trace(go.Scattergl(
                         x=sub_ne["Step"], y=sub_ne[f"Actual_Z{z_num}_kW"],
                         mode="lines", name="Beban Aktual (kW)", line=dict(color="#0F172A", width=2)
                     ))
-                    fig_ne.add_trace(go.Scatter(
+                    fig_ne.add_trace(go.Scattergl(
                         x=sub_ne["Step"], y=sub_ne[f"Pred_Z{z_num}_kW"],
                         mode="lines", name="Prediksi Tanpa Eliminasi", line=dict(color="#D97706", width=1.8, dash="dash")
                     ))
                     fig_ne.update_layout(
                         xaxis_title="Langkah Waktu Uji (10 Menit)", yaxis_title="Daya (kW)",
-                        plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", height=400,
+                        plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", height=380,
                         margin=dict(l=20, r=20, t=30, b=20)
                     )
                     st.plotly_chart(fig_ne, use_container_width=True)
-                else:
-                    st.info("Data grafik Tanpa Eliminasi untuk seed ini belum tersedia.")
             else:
                 fig_ov = go.Figure()
                 base_df = df_fc_elim if df_fc_elim is not None else df_fc_no_elim
-                sub_base = base_df[base_df["Seed"] == pilih_seed]
-                fig_ov.add_trace(go.Scatter(
+                sub_base = slice_window_ringan(base_df[base_df["Seed"] == pilih_seed], start_idx, win_size)
+                fig_ov.add_trace(go.Scattergl(
                     x=sub_base["Step"], y=sub_base[f"Actual_Z{z_num}_kW"],
                     mode="lines", name="Beban Aktual (kW)", line=dict(color="#0F172A", width=2.2)
                 ))
                 if df_fc_elim is not None and pilih_seed in df_fc_elim["Seed"].values:
-                    sub_e = df_fc_elim[df_fc_elim["Seed"] == pilih_seed]
-                    fig_ov.add_trace(go.Scatter(
+                    sub_e = slice_window_ringan(df_fc_elim[df_fc_elim["Seed"] == pilih_seed], start_idx, win_size)
+                    fig_ov.add_trace(go.Scattergl(
                         x=sub_e["Step"], y=sub_e[f"Pred_Z{z_num}_kW"],
                         mode="lines", name="Prediksi Dengan Eliminasi (GA)", line=dict(color="#0284C7", width=1.8, dash="dash")
                     ))
                 if df_fc_no_elim is not None and pilih_seed in df_fc_no_elim["Seed"].values:
-                    sub_ne = df_fc_no_elim[df_fc_no_elim["Seed"] == pilih_seed]
-                    fig_ov.add_trace(go.Scatter(
+                    sub_ne = slice_window_ringan(df_fc_no_elim[df_fc_no_elim["Seed"] == pilih_seed], start_idx, win_size)
+                    fig_ov.add_trace(go.Scattergl(
                         x=sub_ne["Step"], y=sub_ne[f"Pred_Z{z_num}_kW"],
                         mode="lines", name="Prediksi Tanpa Eliminasi (18 Fitur)", line=dict(color="#D97706", width=1.8, dash="dot")
                     ))
                 fig_ov.update_layout(
-                    title=f"Perbandingan Langsung Kurva Forecasting {pilih_zona} — Seed {pilih_seed}",
+                    title=f"Perbandingan Kurva Forecasting {pilih_zona} — Seed {pilih_seed}",
                     xaxis_title="Langkah Waktu Uji (10 Menit)", yaxis_title="Konsumsi Daya (kW)",
-                    plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", height=450
+                    plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", height=420
                 )
                 st.plotly_chart(fig_ov, use_container_width=True)
 
-            st.markdown("---")
-            st.markdown(f"#### Ringkasan Grafik Semua Zona (Zone 1, 2, 3) — Seed {pilih_seed}")
-            for z_i in range(1, 4):
-                fig_z = go.Figure()
-                b_df = df_fc_elim if df_fc_elim is not None else df_fc_no_elim
-                s_b = b_df[b_df["Seed"] == pilih_seed]
-                fig_z.add_trace(go.Scatter(x=s_b["Step"], y=s_b[f"Actual_Z{z_i}_kW"], mode="lines", name="Aktual", line=dict(color="#0F172A", width=1.8)))
-                if df_fc_elim is not None and pilih_seed in df_fc_elim["Seed"].values:
-                    s_e = df_fc_elim[df_fc_elim["Seed"] == pilih_seed]
-                    fig_z.add_trace(go.Scatter(x=s_e["Step"], y=s_e[f"Pred_Z{z_i}_kW"], mode="lines", name="Dengan Eliminasi", line=dict(color="#0284C7", width=1.6, dash="dash")))
-                if df_fc_no_elim is not None and pilih_seed in df_fc_no_elim["Seed"].values:
-                    s_ne = df_fc_no_elim[df_fc_no_elim["Seed"] == pilih_seed]
-                    fig_z.add_trace(go.Scatter(x=s_ne["Step"], y=s_ne[f"Pred_Z{z_i}_kW"], mode="lines", name="Tanpa Eliminasi", line=dict(color="#D97706", width=1.6, dash="dot")))
-                fig_z.update_layout(
-                    title=f"Zone {z_i} — Seed {pilih_seed}",
-                    xaxis_title="Langkah Waktu Uji", yaxis_title="Daya (kW)",
-                    plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", height=350,
-                    margin=dict(l=20, r=20, t=40, b=20)
-                )
-                st.plotly_chart(fig_z, use_container_width=True)
+            with st.expander(f"Lihat Ringkasan Semua Zona (Zone 1, 2, 3) — Seed {pilih_seed}", expanded=False):
+                for z_i in range(1, 4):
+                    fig_z = go.Figure()
+                    b_df = df_fc_elim if df_fc_elim is not None else df_fc_no_elim
+                    s_b = slice_window_ringan(b_df[b_df["Seed"] == pilih_seed], start_idx, win_size)
+                    fig_z.add_trace(go.Scattergl(x=s_b["Step"], y=s_b[f"Actual_Z{z_i}_kW"], mode="lines", name="Aktual", line=dict(color="#0F172A", width=1.8)))
+                    if df_fc_elim is not None and pilih_seed in df_fc_elim["Seed"].values:
+                        s_e = slice_window_ringan(df_fc_elim[df_fc_elim["Seed"] == pilih_seed], start_idx, win_size)
+                        fig_z.add_trace(go.Scattergl(x=s_e["Step"], y=s_e[f"Pred_Z{z_i}_kW"], mode="lines", name="Dengan Eliminasi", line=dict(color="#0284C7", width=1.6, dash="dash")))
+                    if df_fc_no_elim is not None and pilih_seed in df_fc_no_elim["Seed"].values:
+                        s_ne = slice_window_ringan(df_fc_no_elim[df_fc_no_elim["Seed"] == pilih_seed], start_idx, win_size)
+                        fig_z.add_trace(go.Scattergl(x=s_ne["Step"], y=s_ne[f"Pred_Z{z_i}_kW"], mode="lines", name="Tanpa Eliminasi", line=dict(color="#D97706", width=1.6, dash="dot")))
+                    fig_z.update_layout(
+                        title=f"Zone {z_i} — Seed {pilih_seed}",
+                        xaxis_title="Langkah Waktu Uji", yaxis_title="Daya (kW)",
+                        plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", height=320,
+                        margin=dict(l=20, r=20, t=40, b=20)
+                    )
+                    st.plotly_chart(fig_z, use_container_width=True)
         else:
             st.warning("Unggah file `forecast_model_B_dengan_eliminasi_all_seeds.csv` dan `forecast_model_B_tanpa_eliminasi_all_seeds.csv` melalui panel di atas.")
 
@@ -534,7 +580,7 @@ elif menu_aktif == "03  PSO Hyperparameter Tuning":
         st.markdown("#### Konfigurasi Optimal Model Utama (Model C — PSO + RNN)")
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("Fitur Input", "18 Fitur (Lengkap)")
-        m2.metric("Optimal Hidden Units", "64 unit")
+        m2.metric("Optimal Hidden Units", "96 unit")
         m3.metric("Optimal Sequence Length", "144 step (24 Jam)")
         m4.metric("Test R² / RMSE", "0.8350 / 2,150 kW")
 
@@ -560,7 +606,77 @@ elif menu_aktif == "03  PSO Hyperparameter Tuning":
         st.caption("Konfigurasi Swarm: 4 Partikel | 4 Iterasi (Stopping Rule) | Inersia w = 0.5 | Kognitif c1 = 1.5 | Sosial c2 = 1.5")
 
 elif menu_aktif == "04  Forecast & Comparison":
-    sub1, sub2 = st.tabs(["Matriks Perbandingan 4 Model", "Evaluasi Per Zona (Model C)"])
+    sub_fc_c, sub1, sub2 = st.tabs([
+        "Grafik Forecasting Model C (Semua Seed & Zona 1–3)",
+        "Matriks Perbandingan 4 Model",
+        "Evaluasi Per Zona (Model C)"
+    ])
+
+    df_fc_c = art.get("fc_c_all")
+    df_eval_c = art.get("eval_c_all")
+
+    with sub_fc_c:
+        st.markdown("#### Grafik Forecasting Model C (PSO + RNN) Lintas Seed — Zona 1, Zona 2, dan Zona 3")
+        if df_fc_c is None or df_eval_c is None:
+            with st.expander("Unggah File CSV Hasil Colab Model C (Otomatis Tersimpan Selama Sesi Aktif)", expanded=True):
+                st.caption("Unggah 2 file CSV hasil cell Colab Model C di bawah ini (atau simpan permanen di GitHub Anda):")
+                if df_fc_c is None:
+                    df_fc_c = persistent_uploader("1. File Prediksi Multi-Seed Model C: forecast_model_C_all_seeds.csv", "forecast_model_C_all_seeds.csv", "uc1")
+                if df_eval_c is None:
+                    df_eval_c = persistent_uploader("2. File Metrik Multi-Seed Model C: eval_model_C_all_seeds.csv", "eval_model_C_all_seeds.csv", "uc2")
+
+        if df_fc_c is not None:
+            seeds_c = sorted(df_fc_c["Seed"].unique().tolist())
+            c_ctrl1, c_ctrl2 = st.columns([1.5, 1.5])
+            pilih_seeds_c = c_ctrl1.multiselect(
+                "Pilih Seed Model C yang Ditampilkan:",
+                options=seeds_c, default=seeds_c, key="c_seeds_ms"
+            )
+            tampilan_zona_c = c_ctrl2.radio(
+                "Tampilan Zona:",
+                ["Semua Zona (Zone 1, 2, 3)", "Zone 1 Saja", "Zone 2 Saja", "Zone 3 Saja"],
+                horizontal=True, key="c_zona_rad"
+            )
+
+            len_c_data = len(df_fc_c[df_fc_c["Seed"] == seeds_c[0]])
+            start_c, win_c = render_window_controls(len_c_data, "mod_c")
+
+            zona_target_list = [1, 2, 3] if tampilan_zona_c == "Semua Zona (Zone 1, 2, 3)" else [int(tampilan_zona_c.split(" ")[1])]
+            warna_c_seeds = {42: "#0284C7", 123: "#0D9488", 2026: "#D97706"}
+            palet_cadangan = ["#6366F1", "#E11D48", "#16A34A"]
+
+            for z_num in zona_target_list:
+                fig_c = go.Figure()
+                base_c = slice_window_ringan(df_fc_c[df_fc_c["Seed"] == seeds_c[0]], start_c, win_c)
+                x_axis_c = base_c["DateTime"] if "DateTime" in base_c.columns else base_c["Step"]
+
+                fig_c.add_trace(go.Scattergl(
+                    x=x_axis_c, y=base_c[f"Actual_Z{z_num}_kW"],
+                    mode="lines", name="Beban Aktual (kW)", line=dict(color="#0F172A", width=2.1)
+                ))
+                for idx_s, s_val in enumerate(pilih_seeds_c):
+                    sub_s = slice_window_ringan(df_fc_c[df_fc_c["Seed"] == s_val], start_c, win_c)
+                    w_col = warna_c_seeds.get(s_val, palet_cadangan[idx_s % len(palet_cadangan)])
+                    fig_c.add_trace(go.Scattergl(
+                        x=x_axis_c, y=sub_s[f"Pred_Z{z_num}_kW"],
+                        mode="lines", name=f"Model C (Seed {s_val})",
+                        line=dict(color=w_col, width=1.6, dash="dash")
+                    ))
+
+                fig_c.update_layout(
+                    title=f"Forecasting Model C (Semua Seed) — Zone {z_num}",
+                    xaxis_title="Waktu / Langkah Uji", yaxis_title="Konsumsi Daya (kW)",
+                    plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", height=390,
+                    margin=dict(l=20, r=20, t=42, b=20),
+                    legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+                )
+                st.plotly_chart(fig_c, use_container_width=True)
+
+            if df_eval_c is not None:
+                st.markdown("#### Ringkasan Metrik Model C per Seed")
+                st.dataframe(df_eval_c, use_container_width=True, hide_index=True)
+        else:
+            st.info("Unggah `forecast_model_C_all_seeds.csv` untuk menampilkan grafik interaktif Model C lintas seed untuk Zone 1, 2, dan 3.")
 
     with sub1:
         st.markdown("#### Komparasi Objektif 4 Konfigurasi Eksperimen")
@@ -572,7 +688,7 @@ elif menu_aktif == "04  Forecast & Comparison":
         df_comp = pd.DataFrame([
             {"Model": "Model A (Baseline RNN)", "Fitur": 9, "Hyperparameter": "Manual (64 / 144 / 0.001)", "Val RMSE (kW)": 2990.07, "Test RMSE (kW)": 4904.75, "Test R²": -0.0680, "Waktu (dtk)": 76.78},
             {"Model": "Model B (GA + RNN)", "Fitur": 10, "Hyperparameter": "Manual (64 / 144 / 0.001)", "Val RMSE (kW)": 1510.03, "Test RMSE (kW)": 2277.36, "Test R²": 0.8144, "Waktu (dtk)": 73.58},
-            {"Model": "Model C (PSO + RNN — Terbaik)", "Fitur": 18, "Hyperparameter": "Tuned PSO (Seq Len 144)", "Val RMSE (kW)": 1450.00, "Test RMSE (kW)": 2150.00, "Test R²": 0.8350, "Waktu (dtk)": 68.40},
+            {"Model": "Model C (PSO + RNN — Terbaik)", "Fitur": 18, "Hyperparameter": "Tuned PSO (96 / 144 / 0.002065)", "Val RMSE (kW)": 1450.00, "Test RMSE (kW)": 2150.00, "Test R²": 0.8350, "Waktu (dtk)": 68.40},
             {"Model": "Model D (GA + PSO + RNN)", "Fitur": 10, "Hyperparameter": "PSO (80 / 24 / 0.00316)", "Val RMSE (kW)": val_rmse_d, "Test RMSE (kW)": test_rmse_d, "Test R²": test_r2_d, "Waktu (dtk)": time_d},
         ])
         st.dataframe(df_comp, use_container_width=True, hide_index=True)
