@@ -323,10 +323,10 @@ header_context = {
     "03  PSO Hyperparameter Tuning": {
         "status": "3 Dimensi Ruang Cari",
         "status_sub": "Hidden Units, Seq Length, LR",
-        "target": "Min. Validation MSE",
+        "target": "Forecasting & Tuning Model C",
         "target_sub": "Evaluasi Multi-Seed (42, 123, 2026)",
-        "modul_val": "Modul 03",
-        "modul_sub": "Optimasi Swarm Intelligence (W14)"
+        "modul_val": "Model C",
+        "modul_sub": "PSO + RNN (18 Fitur Lengkap)"
     },
     "04  Model D (GA + PSO + RNN)": {
         "status": "Test Set (7,698 Sekuens)",
@@ -423,7 +423,6 @@ elif menu_aktif == "02  Feature Selection (GA)":
     df_fc_no_elim = art.get("fc_b_no_elim")
     df_b_eval = art.get("eval_b_all")
 
-    # UPLOADER PERSISTENT (TETAP TERSIMPAN SAAT PINDAH MENU)
     if df_fc_elim is None or df_fc_no_elim is None or df_b_eval is None:
         with st.expander("Unggah File CSV Model B (Otomatis Tersimpan Selama Sesi Aktif)", expanded=True):
             st.caption("File yang sudah diunggah di sini tidak akan hilang meskipun Anda berpindah menu. Untuk permanen selamanya, unggah ke repositori GitHub Anda.")
@@ -455,7 +454,6 @@ elif menu_aktif == "02  Feature Selection (GA)":
             )
             z_num = pilih_zona.split(" ")[1]
 
-            # Kontrol Jendela Waktu agar tidak rapat & tidak berat
             ref_df = df_fc_elim if df_fc_elim is not None else df_fc_no_elim
             len_seed_data = len(ref_df[ref_df["Seed"] == pilih_seed])
             start_idx, win_size = render_window_controls(len_seed_data, "mod_b")
@@ -576,15 +574,93 @@ elif menu_aktif == "02  Feature Selection (GA)":
                         st.write(f"**Fitur Dieliminasi:** {row['Fitur_Dieliminasi']}")
 
 elif menu_aktif == "03  PSO Hyperparameter Tuning":
-    sub1, sub2 = st.tabs(["Konfigurasi Optimal & Kurva Konvergensi", "Search Bounds & Parameter PSO"])
+    sub_fc_c, sub1, sub2 = st.tabs([
+        "Grafik Forecasting Model C (Semua Seed & Zona 1–3)",
+        "Konfigurasi Optimal & Kurva Konvergensi",
+        "Search Bounds & Parameter PSO"
+    ])
+
+    df_fc_c = art.get("fc_c_all")
+    df_eval_c = art.get("eval_c_all")
+
+    with sub_fc_c:
+        st.markdown("#### Grafik Forecasting Model C (PSO + RNN) Lintas Seed — Zona 1, Zona 2, dan Zona 3")
+        st.caption("Konfigurasi Model C: 18 Fitur Lengkap | Sequence Length = 144 | Hidden Units = 96 | Learning Rate = 0.002065")
+        if df_fc_c is None or df_eval_c is None:
+            with st.expander("Unggah File CSV Hasil Colab Model C (Otomatis Tersimpan Selama Sesi Aktif)", expanded=True):
+                st.caption("Unggah 2 file CSV hasil cell Colab Model C di bawah ini (atau simpan permanen di GitHub Anda):")
+                if df_fc_c is None:
+                    df_fc_c = persistent_uploader("1. File Prediksi Multi-Seed Model C: forecast_model_C_all_seeds.csv", "forecast_model_C_all_seeds.csv", "uc1")
+                if df_eval_c is None:
+                    df_eval_c = persistent_uploader("2. File Metrik Multi-Seed Model C: eval_model_C_all_seeds.csv", "eval_model_C_all_seeds.csv", "uc2")
+
+        if df_fc_c is not None:
+            seeds_c = sorted(df_fc_c["Seed"].unique().tolist())
+            c_ctrl1, c_ctrl2 = st.columns([1.5, 1.5])
+            pilih_seeds_c = c_ctrl1.multiselect(
+                "Pilih Seed Model C yang Ditampilkan:",
+                options=seeds_c, default=seeds_c, key="c_seeds_ms"
+            )
+            tampilan_zona_c = c_ctrl2.radio(
+                "Tampilan Zona:",
+                ["Semua Zona (Zone 1, 2, 3)", "Zone 1 Saja", "Zone 2 Saja", "Zone 3 Saja"],
+                horizontal=True, key="c_zona_rad"
+            )
+
+            len_c_data = len(df_fc_c[df_fc_c["Seed"] == seeds_c[0]])
+            start_c, win_c = render_window_controls(len_c_data, "mod_c")
+
+            zona_target_list_c = [1, 2, 3] if tampilan_zona_c == "Semua Zona (Zone 1, 2, 3)" else [int(tampilan_zona_c.split(" ")[1])]
+            warna_c_seeds = {42: "#0284C7", 123: "#0D9488", 2026: "#D97706"}
+            palet_cadangan_c = ["#6366F1", "#E11D48", "#16A34A"]
+
+            for z_num in zona_target_list_c:
+                fig_c = go.Figure()
+                base_c = slice_window_ringan(df_fc_c[df_fc_c["Seed"] == seeds_c[0]], start_c, win_c)
+                x_axis_c = base_c["DateTime"] if "DateTime" in base_c.columns else base_c["Step"]
+
+                fig_c.add_trace(go.Scattergl(
+                    x=x_axis_c, y=base_c[f"Actual_Z{z_num}_kW"],
+                    mode="lines", name="Beban Aktual (kW)", line=dict(color="#0F172A", width=2.1)
+                ))
+                for idx_s, s_val in enumerate(pilih_seeds_c):
+                    sub_s = slice_window_ringan(df_fc_c[df_fc_c["Seed"] == s_val], start_c, win_c)
+                    w_col = warna_c_seeds.get(s_val, palet_cadangan_c[idx_s % len(palet_cadangan_c)])
+                    fig_c.add_trace(go.Scattergl(
+                        x=x_axis_c, y=sub_s[f"Pred_Z{z_num}_kW"],
+                        mode="lines", name=f"Model C (Seed {s_val})",
+                        line=dict(color=w_col, width=1.6, dash="dash")
+                    ))
+
+                fig_c.update_layout(
+                    title=f"Forecasting Model C (Semua Seed) — Zone {z_num}",
+                    xaxis_title="Waktu / Langkah Uji", yaxis_title="Konsumsi Daya (kW)",
+                    plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", height=390,
+                    margin=dict(l=20, r=20, t=42, b=20),
+                    legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+                )
+                st.plotly_chart(fig_c, use_container_width=True)
+
+            if df_eval_c is not None:
+                st.markdown("#### Ringkasan Metrik Model C per Seed")
+                st.dataframe(df_eval_c, use_container_width=True, hide_index=True)
+        else:
+            st.info("Unggah `forecast_model_C_all_seeds.csv` untuk menampilkan grafik interaktif Model C lintas seed untuk Zone 1, 2, dan 3.")
 
     with sub1:
         st.markdown("#### Konfigurasi Optimal Model Utama (Model C — PSO + RNN)")
+        if df_eval_c is not None and "Test_RMSE_kW" in df_eval_c.columns and "Test_R2" in df_eval_c.columns:
+            r2_c_disp = f"{df_eval_c['Test_R2'].mean():.4f}"
+            rmse_c_disp = f"{df_eval_c['Test_RMSE_kW'].mean():,.2f} kW"
+        else:
+            r2_c_disp = "0.8350"
+            rmse_c_disp = "2,150 kW"
+
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("Fitur Input", "18 Fitur (Lengkap)")
         m2.metric("Optimal Hidden Units", "96 unit")
         m3.metric("Optimal Sequence Length", "144 step (24 Jam)")
-        m4.metric("Test R² / RMSE", "0.8350 / 2,150 kW")
+        m4.metric("Test R² / RMSE", f"{r2_c_disp} / {rmse_c_disp}")
 
         if "pso_conv" in art:
             df_conv = art["pso_conv"].copy()
@@ -683,6 +759,14 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
 
     with sub1:
         st.markdown("#### Komparasi Objektif 4 Konfigurasi Eksperimen")
+        df_eval_c_comp = art.get("eval_c_all")
+        if df_eval_c_comp is not None and "Test_RMSE_kW" in df_eval_c_comp.columns:
+            test_rmse_c = round(float(df_eval_c_comp["Test_RMSE_kW"].mean()), 2)
+            test_r2_c = round(float(df_eval_c_comp["Test_R2"].mean()), 4)
+        else:
+            test_rmse_c = 2150.00
+            test_r2_c = 0.8350
+
         if df_eval_d is not None and "Test_RMSE_kW" in df_eval_d.columns:
             test_rmse_d = round(float(df_eval_d["Test_RMSE_kW"].mean()), 2)
             test_r2_d = round(float(df_eval_d["Test_R2"].mean()), 4)
@@ -696,7 +780,7 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
         df_comp = pd.DataFrame([
             {"Model": "Model A (Baseline RNN)", "Fitur": 9, "Hyperparameter": "Manual (64 / 144 / 0.001)", "Val RMSE (kW)": 2990.07, "Test RMSE (kW)": 4904.75, "Test R²": -0.0680, "Waktu (dtk)": 76.78},
             {"Model": "Model B (GA + RNN)", "Fitur": 10, "Hyperparameter": "Manual (64 / 144 / 0.001)", "Val RMSE (kW)": 1510.03, "Test RMSE (kW)": 2277.36, "Test R²": 0.8144, "Waktu (dtk)": 73.58},
-            {"Model": "Model C (PSO + RNN — Terbaik)", "Fitur": 18, "Hyperparameter": "Tuned PSO (96 / 144 / 0.002065)", "Val RMSE (kW)": 1450.00, "Test RMSE (kW)": 2150.00, "Test R²": 0.8350, "Waktu (dtk)": 68.40},
+            {"Model": "Model C (PSO + RNN — Terbaik)", "Fitur": 18, "Hyperparameter": "Tuned PSO (96 / 144 / 0.002065)", "Val RMSE (kW)": 1450.00, "Test RMSE (kW)": test_rmse_c, "Test R²": test_r2_c, "Waktu (dtk)": 68.40},
             {"Model": "Model D (GA + PSO + RNN)", "Fitur": 10, "Hyperparameter": "PSO (64 / 144 / 0.001361)", "Val RMSE (kW)": val_rmse_d, "Test RMSE (kW)": test_rmse_d, "Test R²": test_r2_d, "Waktu (dtk)": time_d},
         ])
         st.dataframe(df_comp, use_container_width=True, hide_index=True)
