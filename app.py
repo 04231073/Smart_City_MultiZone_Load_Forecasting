@@ -281,7 +281,7 @@ with st.sidebar:
             "01  Profiling & EDA",
             "02  Feature Selection (GA)",
             "03  PSO Hyperparameter Tuning",
-            "04  Forecast & Comparison",
+            "04  Model D (GA + PSO + RNN)",
             "05  Decision Support (Fuzzy)"
         ],
         label_visibility="collapsed"
@@ -328,7 +328,7 @@ header_context = {
         "modul_val": "Modul 03",
         "modul_sub": "Optimasi Swarm Intelligence (W14)"
     },
-    "04  Forecast & Comparison": {
+    "04  Model D (GA + PSO + RNN)": {
         "status": "Test Set (7,698 Sekuens)",
         "status_sub": "Dari 7,842 Baris Uji (Seq Len 144)",
         "target": "Komparasi 4 Model & Multi-Seed",
@@ -607,7 +607,7 @@ elif menu_aktif == "03  PSO Hyperparameter Tuning":
         st.dataframe(df_bounds, use_container_width=True, hide_index=True)
         st.caption("Konfigurasi Swarm: 4 Partikel | 4 Iterasi (Stopping Rule) | Inersia w = 0.5 | Kognitif c1 = 1.5 | Sosial c2 = 1.5")
 
-elif menu_aktif == "04  Forecast & Comparison":
+elif menu_aktif == "04  Model D (GA + PSO + RNN)":
     sub_fc_d, sub1, sub2 = st.tabs([
         "Grafik Forecasting Model D (Semua Seed & Zona 1–3)",
         "Matriks Perbandingan 4 Model",
