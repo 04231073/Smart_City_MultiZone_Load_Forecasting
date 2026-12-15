@@ -432,7 +432,7 @@ if menu_aktif == "01  Profiling & EDA":
         st.dataframe(stats_df, use_container_width=True)
 
     with sub2:
-      st.markdown("#### Pola Konsumsi Listrik Tiga Zona (1.000 Observasi Awal)")
+        st.markdown("#### Pola Konsumsi Listrik Tiga Zona (1.000 Observasi Awal)")
         fig_eda = go.Figure()
         colors = ["#0284C7", "#0D9488", "#6366F1"]
         for idx, z_col in enumerate(["Zone 1 Power Consumption", "Zone 2 Power Consumption", "Zone 3 Power Consumption"]):
