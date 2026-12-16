@@ -1,5 +1,6 @@
 import os
 import json
+import glob
 import numpy as np
 import pandas as pd
 import streamlit as st
@@ -78,7 +79,6 @@ st.markdown("""
 
 GITHUB_RAW_BASE = "https://raw.githubusercontent.com/04231073/Smart_City_MultiZone_Load_Forecasting/main"
 
-# Simpan file unggahan di session_state agar TIDAK HILANG saat berpindah menu
 if "uploaded_cache" not in st.session_state:
     st.session_state["uploaded_cache"] = {}
 
@@ -107,7 +107,7 @@ def persistent_uploader(label, target_filename, key_widget):
     return st.session_state["uploaded_cache"].get(target_filename)
 
 def pilih_df_valid(*kandidat_dfs):
-    """Memilih DataFrame pertama yang valid (tidak None & tidak kosong) tanpa memicu ValueError pandas."""
+    """Memilih DataFrame pertama yang valid tanpa memicu ValueError pandas."""
     for d in kandidat_dfs:
         if d is not None and isinstance(d, pd.DataFrame) and len(d) > 0:
             return d
@@ -132,7 +132,7 @@ def validasi_df_eval(df):
     return df if len(cols.intersection(kandidat_metrik)) > 0 else None
 
 def hitung_metrik_dari_forecast(df_fc, nama_varian="Default"):
-    """Menghitung Test_RMSE_kW, Test_MAE_kW, dan Test_R2 per Seed jika yang tersedia adalah file forecast_...csv."""
+    """Menghitung Test_RMSE_kW, Test_MAE_kW, dan Test_R2 per Seed jika tersedia file forecast_...csv."""
     df_fc = normalisasi_df_forecast(df_fc)
     if df_fc is None:
         return None
@@ -173,7 +173,7 @@ def ambil_nilai_kolom(row, daftar_kandidat, default=np.nan):
     return default
 
 def normalisasi_df_forecast(df):
-    """Menambahkan kolom Seed & Step otomatis jika file yang diunggah berformat single-seed (full_forecast)."""
+    """Menambahkan kolom Seed & Step otomatis jika file yang diunggah berformat single-seed."""
     df = validasi_df_forecast(df)
     if df is None:
         return None
@@ -283,7 +283,6 @@ def load_artifacts():
         if data is not None:
             artifacts[key] = data
 
-    # Fallback jika yang tersedia di lokal/GitHub adalah file single-seed (full_forecast)
     if "fc_c_all" not in artifacts:
         fc_c_single = read_csv_safe("full_forecast_model_C.csv")
         if fc_c_single is not None:
@@ -297,7 +296,6 @@ def load_artifacts():
     if "fc_d_no_elim" not in artifacts and "fc_c_all" in artifacts:
         artifacts["fc_d_no_elim"] = artifacts["fc_c_all"]
 
-    # Gabungan evaluasi Model B (Dengan vs Tanpa Eliminasi) — tervalidasi
     df_eval_elim = normalisasi_df_eval_varian(
         read_csv_safe("eval_model_B_dengan_eliminasi_all_seeds.csv"),
         default_varian="Dengan Eliminasi (GA)"
@@ -310,7 +308,6 @@ def load_artifacts():
     if eval_list:
         artifacts["eval_b_all"] = pd.concat(eval_list, ignore_index=True)
 
-    # Gabungan evaluasi Model D (Dengan vs Tanpa Eliminasi) — tervalidasi
     df_eval_d_elim = normalisasi_df_eval_varian(
         read_csv_safe("eval_model_D_dengan_eliminasi_all_seeds.csv"),
         default_varian="Dengan Eliminasi (GA + PSO)"
@@ -424,6 +421,9 @@ with st.sidebar:
     if st.session_state["uploaded_cache"]:
         st.markdown("---")
         st.success(f"{len(st.session_state['uploaded_cache'])} file CSV tersimpan di memori sesi.")
+        if st.button("Reset Cache File Unggahan", use_container_width=True):
+            st.session_state["uploaded_cache"].clear()
+            st.rerun()
 
     st.markdown("---")
     st.caption("Protokol Split: 70% Train | 15% Val | 15% Test")
@@ -1030,7 +1030,7 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
 
     with sub4:
         st.markdown("#### Matriks & Grafik Komparasi Seluruh Model (A, B, C, D), Varian & Semua Seed")
-        st.caption("Menampilkan seluruh model (`Model A`, `Model B Dengan Eliminasi`, `Model B Tanpa Eliminasi`, `Model C`, `Model D Dengan Eliminasi`, `Model D Tanpa Eliminasi`) untuk semua seed (`42`, `123`, `2026`) dan seluruh metrik evaluasi (`Test RMSE`, `Test MAE`, `Test R²`, `Val MSE`).")
+        st.caption("Semua grafik disusun **1 grafik per baris lebar penuh (scroll ke bawah)** sehingga seluruh model (`Model A`, `Model B Dengan Eliminasi`, `Model B Tanpa Eliminasi`, `Model C`, `Model D Dengan Eliminasi`, `Model D Tanpa Eliminasi`) dan semua seed (`42`, `123`, `2026`) tampil jelas dalam 1 grafik yang sama.")
 
         with st.expander("Unggah / Perbarui File Evaluasi CSV Model A, B, C & D (Opsional — Otomatis Menimpa Data)", expanded=False):
             ev_c1, ev_c2, ev_c3 = st.columns(3)
@@ -1056,7 +1056,7 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
                 up_eval_dne_tab4 = validasi_df_eval(raw_ev_dne_t4)
 
         # ----------------------------------------------------------------------
-        # DATA REFERENSI BAWAAN EKSPERIMEN (6 KONFIGURASI MODEL x 3 SEED)
+        # DATA REFERENSI LENGKAP (6 KONFIGURASI MODEL x 3 SEED = 18 BARIS)
         # ----------------------------------------------------------------------
         base_baku = [
             # 1. Model A
@@ -1092,11 +1092,7 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
             for (m, k, s, jf, rmse, mae, r2, vmse) in base_baku
         ]
 
-        # ----------------------------------------------------------------------
-        # TIMPA DENGAN DATA CSV ASLI JIKA TERSEDIA DI LOKAL / GITHUB / UPLOAD
-        # (Menggunakan pilih_df_valid agar TIDAK PERNAH memicu ValueError pandas)
-        # ----------------------------------------------------------------------
-        # 1. Timpa Model A dari CSV asli
+        # Timpa dengan data CSV asli apabila tersedia
         df_eval_a = pilih_df_valid(up_eval_a, validasi_df_eval(read_csv_safe("eval_model_A_W12.csv")))
         if df_eval_a is not None:
             df_eval_a = df_eval_a.copy()
@@ -1116,7 +1112,6 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
                         "Test_R2": r2_a_val, "Val_MSE": 0.000155
                     })
 
-        # 2. Timpa Model B (Dengan Eliminasi & Tanpa Eliminasi)
         df_be_real = pilih_df_valid(
             normalisasi_df_eval_varian(up_eval_be, "Dengan Eliminasi (GA + RNN)"),
             normalisasi_df_eval_varian(read_csv_safe("eval_model_B_dengan_eliminasi_all_seeds.csv"), "Dengan Eliminasi (GA + RNN)")
@@ -1159,7 +1154,6 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
                         "Val_MSE": round(ambil_nilai_kolom(r, ["Val_MSE"], 0.00024), 6)
                     })
 
-        # 3. Timpa Model C
         df_c_real = pilih_df_valid(up_eval_c, validasi_df_eval(art.get("eval_c_all")))
         if df_c_real is None and art.get("fc_c_all") is not None:
             df_c_real = hitung_metrik_dari_forecast(art.get("fc_c_all"), "Model C — PSO + RNN (18 Fitur)")
@@ -1178,7 +1172,6 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
                         "Val_MSE": round(ambil_nilai_kolom(r, ["Val_MSE"], 0.00020), 6)
                     })
 
-        # 4. Timpa Model D (Dengan Eliminasi & Tanpa Eliminasi)
         df_de_real = pilih_df_valid(
             normalisasi_df_eval_varian(up_eval_de_tab4, "Dengan Eliminasi (GA + PSO + RNN)"),
             normalisasi_df_eval_varian(read_csv_safe("eval_model_D_dengan_eliminasi_all_seeds.csv"), "Dengan Eliminasi (GA + PSO + RNN)")
@@ -1219,16 +1212,17 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
 
         df_all_models = pd.DataFrame(records_all).drop_duplicates(subset=["Konfigurasi", "Seed"], keep="last")
 
-        f_col1, f_col2 = st.columns([1.2, 1.8])
+        # Filter Interaktif (Default Semua Seed & Semua 6 Konfigurasi Model A-D Terpilih)
+        f_col1, f_col2 = st.columns([1.1, 1.9])
         semua_seed_avail = sorted(df_all_models["Seed"].unique().tolist(), key=lambda x: int(x) if str(x).isdigit() else 9999)
         pilih_seeds_comp = f_col1.multiselect(
             "Filter Random Seed (Default Semua Seed):",
-            options=semua_seed_avail, default=semua_seed_avail, key="comp_all_seeds"
+            options=semua_seed_avail, default=semua_seed_avail, key="comp_all_seeds_v2"
         )
         semua_konfig_avail = df_all_models["Konfigurasi"].unique().tolist()
         pilih_konfig_comp = f_col2.multiselect(
-            "Filter Model & Varian (Default Semua Model A–D):",
-            options=semua_konfig_avail, default=semua_konfig_avail, key="comp_all_konfig"
+            "Filter Model & Varian (Default Semua 6 Konfigurasi A–D):",
+            options=semua_konfig_avail, default=semua_konfig_avail, key="comp_all_konfig_v2"
         )
 
         df_filtered_comp = df_all_models[
@@ -1237,55 +1231,79 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
         ].copy()
 
         if len(df_filtered_comp) > 0:
-            st.markdown("### 1. Grafik Perbandingan Semua Metrik Evaluasi per Seed & Varian Model")
+            st.markdown("---")
+            st.markdown("### 1. Grafik Komparasi Semua Model, Varian & Semua Seed (1 Grafik Lebar Penuh per Baris)")
 
-            row1_c1, row1_c2 = st.columns(2)
-            with row1_c1:
-                fig_rmse_seed = px.bar(
-                    df_filtered_comp, x="Konfigurasi", y="Test_RMSE_kW", color="Seed",
-                    barmode="group", text_auto=".1f",
-                    color_discrete_sequence=["#0284C7", "#0D9488", "#D97706", "#6366F1"],
-                    title="Test RMSE (kW) — Semua Model, Varian & Seed"
-                )
-                fig_rmse_seed.update_xaxes(type="category", tickangle=-25)
-                fig_rmse_seed.update_layout(plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", height=420, margin=dict(l=15, r=15, t=45, b=30))
-                st.plotly_chart(fig_rmse_seed, use_container_width=True)
+            # Grafik 1: Test RMSE (Full Width)
+            fig_rmse_seed = px.bar(
+                df_filtered_comp, x="Konfigurasi", y="Test_RMSE_kW", color="Seed",
+                barmode="group", text_auto=".2f",
+                color_discrete_sequence=["#0284C7", "#0D9488", "#D97706", "#6366F1"],
+                title="A. Perbandingan Test RMSE (kW) — Seluruh Model (A, B, C, D), Varian & Semua Seed"
+            )
+            fig_rmse_seed.update_traces(textposition="outside")
+            fig_rmse_seed.update_xaxes(type="category", tickangle=-12, title="")
+            fig_rmse_seed.update_yaxes(title="Test RMSE (kW)")
+            fig_rmse_seed.update_layout(
+                plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF",
+                height=480, margin=dict(l=30, r=30, t=60, b=40),
+                legend=dict(title="Random Seed", orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+            )
+            st.plotly_chart(fig_rmse_seed, use_container_width=True)
 
-            with row1_c2:
-                fig_mae_seed = px.bar(
-                    df_filtered_comp, x="Konfigurasi", y="Test_MAE_kW", color="Seed",
-                    barmode="group", text_auto=".1f",
-                    color_discrete_sequence=["#0284C7", "#0D9488", "#D97706", "#6366F1"],
-                    title="Test MAE (kW) — Semua Model, Varian & Seed"
-                )
-                fig_mae_seed.update_xaxes(type="category", tickangle=-25)
-                fig_mae_seed.update_layout(plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", height=420, margin=dict(l=15, r=15, t=45, b=30))
-                st.plotly_chart(fig_mae_seed, use_container_width=True)
+            # Grafik 2: Test MAE (Full Width)
+            fig_mae_seed = px.bar(
+                df_filtered_comp, x="Konfigurasi", y="Test_MAE_kW", color="Seed",
+                barmode="group", text_auto=".2f",
+                color_discrete_sequence=["#0284C7", "#0D9488", "#D97706", "#6366F1"],
+                title="B. Perbandingan Test MAE (kW) — Seluruh Model (A, B, C, D), Varian & Semua Seed"
+            )
+            fig_mae_seed.update_traces(textposition="outside")
+            fig_mae_seed.update_xaxes(type="category", tickangle=-12, title="")
+            fig_mae_seed.update_yaxes(title="Test MAE (kW)")
+            fig_mae_seed.update_layout(
+                plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF",
+                height=480, margin=dict(l=30, r=30, t=60, b=40),
+                legend=dict(title="Random Seed", orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+            )
+            st.plotly_chart(fig_mae_seed, use_container_width=True)
 
-            row2_c1, row2_c2 = st.columns(2)
-            with row2_c1:
-                fig_r2_seed = px.bar(
-                    df_filtered_comp, x="Konfigurasi", y="Test_R2", color="Seed",
-                    barmode="group", text_auto=".4f",
-                    color_discrete_sequence=["#0284C7", "#0D9488", "#D97706", "#6366F1"],
-                    title="Test R² (Determinasi) — Semua Model, Varian & Seed"
-                )
-                fig_r2_seed.update_xaxes(type="category", tickangle=-25)
-                fig_r2_seed.update_layout(plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", height=420, margin=dict(l=15, r=15, t=45, b=30))
-                st.plotly_chart(fig_r2_seed, use_container_width=True)
+            # Grafik 3: Test R2 (Full Width)
+            fig_r2_seed = px.bar(
+                df_filtered_comp, x="Konfigurasi", y="Test_R2", color="Seed",
+                barmode="group", text_auto=".4f",
+                color_discrete_sequence=["#0284C7", "#0D9488", "#D97706", "#6366F1"],
+                title="C. Perbandingan Koefisien Determinasi (Test R²) — Seluruh Model (A, B, C, D), Varian & Semua Seed"
+            )
+            fig_r2_seed.update_traces(textposition="outside")
+            fig_r2_seed.update_xaxes(type="category", tickangle=-12, title="")
+            fig_r2_seed.update_yaxes(title="Test R²", range=[0, 1.08])
+            fig_r2_seed.update_layout(
+                plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF",
+                height=480, margin=dict(l=30, r=30, t=60, b=40),
+                legend=dict(title="Random Seed", orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+            )
+            st.plotly_chart(fig_r2_seed, use_container_width=True)
 
-            with row2_c2:
-                fig_mse_seed = px.bar(
-                    df_filtered_comp, x="Konfigurasi", y="Val_MSE", color="Seed",
-                    barmode="group", text_auto=".5f",
-                    color_discrete_sequence=["#0284C7", "#0D9488", "#D97706", "#6366F1"],
-                    title="Validation MSE — Semua Model, Varian & Seed"
-                )
-                fig_mse_seed.update_xaxes(type="category", tickangle=-25)
-                fig_mse_seed.update_layout(plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", height=420, margin=dict(l=15, r=15, t=45, b=30))
-                st.plotly_chart(fig_mse_seed, use_container_width=True)
+            # Grafik 4: Validation MSE (Full Width)
+            fig_mse_seed = px.bar(
+                df_filtered_comp, x="Konfigurasi", y="Val_MSE", color="Seed",
+                barmode="group", text_auto=".5f",
+                color_discrete_sequence=["#0284C7", "#0D9488", "#D97706", "#6366F1"],
+                title="D. Perbandingan Validation MSE — Seluruh Model (A, B, C, D), Varian & Semua Seed"
+            )
+            fig_mse_seed.update_traces(textposition="outside")
+            fig_mse_seed.update_xaxes(type="category", tickangle=-12, title="")
+            fig_mse_seed.update_yaxes(title="Validation MSE")
+            fig_mse_seed.update_layout(
+                plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF",
+                height=480, margin=dict(l=30, r=30, t=60, b=40),
+                legend=dict(title="Random Seed", orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+            )
+            st.plotly_chart(fig_mse_seed, use_container_width=True)
 
-            st.markdown("### 2. Grafik Rata-Rata Performa Lintas Seed (Semua Metrik)")
+            st.markdown("---")
+            st.markdown("### 2. Grafik Rata-Rata Performa Lintas Seed (1 Grafik Lebar Penuh per Baris)")
             df_avg_summary = (
                 df_filtered_comp.groupby(["Model", "Konfigurasi"], as_index=False, sort=False)
                 .agg({
@@ -1301,51 +1319,52 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
             df_avg_summary["Test_R2"] = df_avg_summary["Test_R2"].round(4)
             df_avg_summary["Val_MSE"] = df_avg_summary["Val_MSE"].round(6)
 
-            g1, g2, g3, g4 = st.columns(4)
-            with g1:
-                fig_avg_rmse = px.bar(
-                    df_avg_summary, x="Konfigurasi", y="Test_RMSE_kW", text_auto=".1f",
-                    color="Model", color_discrete_sequence=["#94A3B8", "#0284C7", "#0D9488", "#1E293B"],
-                    title="Rata-Rata Test RMSE (kW)"
-                )
-                fig_avg_rmse.update_xaxes(tickangle=-35)
-                fig_avg_rmse.update_layout(plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", showlegend=False, height=360, margin=dict(l=10, r=10, t=40, b=20))
-                st.plotly_chart(fig_avg_rmse, use_container_width=True)
+            fig_avg_rmse = px.bar(
+                df_avg_summary, x="Konfigurasi", y="Test_RMSE_kW", text_auto=".2f",
+                color="Model", color_discrete_sequence=["#64748B", "#0284C7", "#0D9488", "#1E293B"],
+                title="Rata-Rata Test RMSE (kW) Lintas Seed — Semua Model & Varian"
+            )
+            fig_avg_rmse.update_traces(textposition="outside")
+            fig_avg_rmse.update_xaxes(tickangle=-12, title="")
+            fig_avg_rmse.update_layout(plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", height=440, margin=dict(l=30, r=30, t=60, b=40))
+            st.plotly_chart(fig_avg_rmse, use_container_width=True)
 
-            with g2:
-                fig_avg_mae = px.bar(
-                    df_avg_summary, x="Konfigurasi", y="Test_MAE_kW", text_auto=".1f",
-                    color="Model", color_discrete_sequence=["#94A3B8", "#0284C7", "#0D9488", "#1E293B"],
-                    title="Rata-Rata Test MAE (kW)"
-                )
-                fig_avg_mae.update_xaxes(tickangle=-35)
-                fig_avg_mae.update_layout(plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", showlegend=False, height=360, margin=dict(l=10, r=10, t=40, b=20))
-                st.plotly_chart(fig_avg_mae, use_container_width=True)
+            fig_avg_mae = px.bar(
+                df_avg_summary, x="Konfigurasi", y="Test_MAE_kW", text_auto=".2f",
+                color="Model", color_discrete_sequence=["#64748B", "#0284C7", "#0D9488", "#1E293B"],
+                title="Rata-Rata Test MAE (kW) Lintas Seed — Semua Model & Varian"
+            )
+            fig_avg_mae.update_traces(textposition="outside")
+            fig_avg_mae.update_xaxes(tickangle=-12, title="")
+            fig_avg_mae.update_layout(plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", height=440, margin=dict(l=30, r=30, t=60, b=40))
+            st.plotly_chart(fig_avg_mae, use_container_width=True)
 
-            with g3:
-                fig_avg_r2 = px.bar(
-                    df_avg_summary, x="Konfigurasi", y="Test_R2", text_auto=".4f",
-                    color="Model", color_discrete_sequence=["#94A3B8", "#0284C7", "#0D9488", "#1E293B"],
-                    title="Rata-Rata Test R²"
-                )
-                fig_avg_r2.update_xaxes(tickangle=-35)
-                fig_avg_r2.update_layout(plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", showlegend=False, height=360, margin=dict(l=10, r=10, t=40, b=20))
-                st.plotly_chart(fig_avg_r2, use_container_width=True)
+            fig_avg_r2 = px.bar(
+                df_avg_summary, x="Konfigurasi", y="Test_R2", text_auto=".4f",
+                color="Model", color_discrete_sequence=["#64748B", "#0284C7", "#0D9488", "#1E293B"],
+                title="Rata-Rata Test R² Lintas Seed — Semua Model & Varian"
+            )
+            fig_avg_r2.update_traces(textposition="outside")
+            fig_avg_r2.update_xaxes(tickangle=-12, title="")
+            fig_avg_r2.update_yaxes(range=[0, 1.08])
+            fig_avg_r2.update_layout(plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", height=440, margin=dict(l=30, r=30, t=60, b=40))
+            st.plotly_chart(fig_avg_r2, use_container_width=True)
 
-            with g4:
-                fig_avg_mse = px.bar(
-                    df_avg_summary, x="Konfigurasi", y="Val_MSE", text_auto=".5f",
-                    color="Model", color_discrete_sequence=["#94A3B8", "#0284C7", "#0D9488", "#1E293B"],
-                    title="Rata-Rata Val MSE"
-                )
-                fig_avg_mse.update_xaxes(tickangle=-35)
-                fig_avg_mse.update_layout(plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", showlegend=False, height=360, margin=dict(l=10, r=10, t=40, b=20))
-                st.plotly_chart(fig_avg_mse, use_container_width=True)
+            fig_avg_mse = px.bar(
+                df_avg_summary, x="Konfigurasi", y="Val_MSE", text_auto=".6f",
+                color="Model", color_discrete_sequence=["#64748B", "#0284C7", "#0D9488", "#1E293B"],
+                title="Rata-Rata Validation MSE Lintas Seed — Semua Model & Varian"
+            )
+            fig_avg_mse.update_traces(textposition="outside")
+            fig_avg_mse.update_xaxes(tickangle=-12, title="")
+            fig_avg_mse.update_layout(plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", height=440, margin=dict(l=30, r=30, t=60, b=40))
+            st.plotly_chart(fig_avg_mse, use_container_width=True)
 
-            st.markdown("### 3. Tabel Rekapitulasi Lengkap (Rata-Rata & Rincian per Seed)")
-            st.markdown("**A. Ringkasan Rata-Rata Lintas Seed**")
+            st.markdown("---")
+            st.markdown("### 3. Tabel Rekapitulasi Lengkap (Semua Model A–D, Semua Varian & Semua Seed)")
+            st.markdown("**A. Ringkasan Rata-Rata Lintas Seed (6 Konfigurasi Model)**")
             st.dataframe(df_avg_summary, use_container_width=True, hide_index=True)
-            st.markdown("**B. Rincian Lengkap per Seed & Varian Model**")
+            st.markdown("**B. Rincian Lengkap per Seed & Varian Model (18 Baris Eksperimen)**")
             st.dataframe(df_filtered_comp, use_container_width=True, hide_index=True)
         else:
             st.warning("Pilih minimal satu Seed dan satu Konfigurasi Model pada filter di atas.")
