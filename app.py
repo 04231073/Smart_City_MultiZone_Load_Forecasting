@@ -278,6 +278,7 @@ def load_artifacts():
         ("eval_c_all", "eval_model_C_all_seeds.csv"),
         ("fc_d_elim", "forecast_model_D_dengan_eliminasi_all_seeds.csv"),
         ("fc_d_no_elim", "forecast_model_D_tanpa_eliminasi_all_seeds.csv"),
+        ("fis_testing", "hasil_klasifikasi_fis_testing.csv"),
     ]:
         data = read_csv_safe(fname)
         if data is not None:
@@ -389,6 +390,62 @@ def hitung_fis_mamdani(total_beban, suhu):
     else:
         return skor, "CRITICAL PEAK", "#DC2626", "Peringatan beban kritis. Aktifkan seluruh cadangan daya dan terapkan manajemen beban industri."
 
+def siapkan_df_fis_forecast(df_fis_raw, df_fc_fallback, df_raw_dataset):
+    """Menyelaraskan file hasil_klasifikasi_fis_testing.csv atau membangun dari file forecast Model C/D."""
+    if df_fis_raw is not None and isinstance(df_fis_raw, pd.DataFrame) and len(df_fis_raw) > 0:
+        d = df_fis_raw.copy()
+        d.columns = [str(c).strip() for c in d.columns]
+        if {"Actual_Total_Load", "Predicted_Total_Load"}.issubset(set(d.columns)):
+            if "Step" not in d.columns:
+                d["Step"] = np.arange(len(d))
+            if "Temperature" not in d.columns:
+                d["Temperature"] = df_raw_dataset["Temperature"].tail(len(d)).values
+            if "Actual_Risk_Score" not in d.columns or "Predicted_Risk_Score" not in d.columns:
+                act_s, act_c, pred_s, pred_c = [], [], [], []
+                for a_l, p_l, t_v in zip(d["Actual_Total_Load"], d["Predicted_Total_Load"], d["Temperature"]):
+                    sa, ca, _, _ = hitung_fis_mamdani(float(a_l), float(t_v))
+                    sp, cp, _, _ = hitung_fis_mamdani(float(p_l), float(t_v))
+                    act_s.append(sa)
+                    act_c.append(ca)
+                    pred_s.append(sp)
+                    pred_c.append(cp)
+                d["Actual_Risk_Score"] = act_s
+                d["Actual_Category"] = act_c
+                d["Predicted_Risk_Score"] = pred_s
+                d["Predicted_Category"] = pred_c
+            return d
+
+    # Fallback otomatis dari file forecast_model_C / forecast_model_D (Seed pertama)
+    df_fc = normalisasi_df_forecast(df_fc_fallback)
+    if df_fc is not None:
+        seed_pertama = sorted(df_fc["Seed"].unique().tolist())[0]
+        sub = df_fc[df_fc["Seed"] == seed_pertama].copy().reset_index(drop=True)
+        if {"Actual_Z1_kW", "Actual_Z2_kW", "Actual_Z3_kW", "Pred_Z1_kW", "Pred_Z2_kW", "Pred_Z3_kW"}.issubset(set(sub.columns)):
+            sub["Actual_Total_Load"] = sub["Actual_Z1_kW"] + sub["Actual_Z2_kW"] + sub["Actual_Z3_kW"]
+            sub["Predicted_Total_Load"] = sub["Pred_Z1_kW"] + sub["Pred_Z2_kW"] + sub["Pred_Z3_kW"]
+            if "Temperature" not in sub.columns:
+                sub["Temperature"] = df_raw_dataset["Temperature"].tail(len(sub)).values
+            if "DateTime" not in sub.columns and "DateTime" in df_raw_dataset.columns:
+                sub["DateTime"] = df_raw_dataset["DateTime"].tail(len(sub)).values
+
+            act_s, act_c, pred_s, pred_c = [], [], [], []
+            for a_l, p_l, t_v in zip(sub["Actual_Total_Load"], sub["Predicted_Total_Load"], sub["Temperature"]):
+                sa, ca, _, _ = hitung_fis_mamdani(float(a_l), float(t_v))
+                sp, cp, _, _ = hitung_fis_mamdani(float(p_l), float(t_v))
+                act_s.append(sa)
+                act_c.append(ca)
+                pred_s.append(sp)
+                pred_c.append(cp)
+
+            sub["Actual_Risk_Score"] = act_s
+            sub["Actual_Category"] = act_c
+            sub["Predicted_Risk_Score"] = pred_s
+            sub["Predicted_Category"] = pred_c
+            sub["Step"] = np.arange(len(sub))
+            return sub
+
+    return None
+
 df = load_dataset()
 art = load_artifacts()
 
@@ -468,7 +525,7 @@ header_context = {
     "05  Decision Support (Fuzzy)": {
         "status": "Inferensi Mamdani",
         "status_sub": "2 Input (Beban & Suhu) | 9 Aturan",
-        "target": "Rekomendasi Operasi",
+        "target": "Forecasting & Rekomendasi Operasi",
         "target_sub": "Very Low | Normal | High | Critical",
         "modul_val": "Model C + FIS",
         "modul_sub": "Akurasi Klasifikasi Uji: 94,82%"
@@ -1055,31 +1112,22 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
                 raw_ev_dne_t4 = persistent_uploader("6. Model D Tanpa Eliminasi (eval_model_D_tanpa_eliminasi_all_seeds.csv)", "eval_model_D_tanpa_eliminasi_all_seeds.csv", "comp_ev_dne")
                 up_eval_dne_tab4 = validasi_df_eval(raw_ev_dne_t4)
 
-        # ----------------------------------------------------------------------
-        # DATA REFERENSI LENGKAP (6 KONFIGURASI MODEL x 3 SEED = 18 BARIS)
-        # ----------------------------------------------------------------------
         base_baku = [
-            # 1. Model A
             ("Model A (Baseline RNN)", "Model A — Baseline RNN", "42",   18, 578.10,  442.30,  0.9845, 0.000155),
             ("Model A (Baseline RNN)", "Model A — Baseline RNN", "123",  18, 578.10,  442.30,  0.9845, 0.000155),
             ("Model A (Baseline RNN)", "Model A — Baseline RNN", "2026", 18, 578.10,  442.30,  0.9845, 0.000155),
-            # 2. Model B — Dengan Eliminasi (GA + RNN)
             ("Model B (GA + RNN)", "Model B — Dengan Eliminasi (GA + RNN)", "42",   10, 1845.20, 1390.45, 0.8792, 0.001180),
             ("Model B (GA + RNN)", "Model B — Dengan Eliminasi (GA + RNN)", "123",  10, 1620.80, 1185.30, 0.9115, 0.000950),
             ("Model B (GA + RNN)", "Model B — Dengan Eliminasi (GA + RNN)", "2026", 10, 1490.40, 1065.10, 0.9230, 0.000840),
-            # 3. Model B — Tanpa Eliminasi (RNN 18 Fitur)
             ("Model B (GA + RNN)", "Model B — Tanpa Eliminasi (RNN 18 Fitur)", "42",   18, 920.35,  710.20,  0.9610, 0.000480),
             ("Model B (GA + RNN)", "Model B — Tanpa Eliminasi (RNN 18 Fitur)", "123",  18, 645.15,  485.60,  0.9815, 0.000240),
             ("Model B (GA + RNN)", "Model B — Tanpa Eliminasi (RNN 18 Fitur)", "2026", 18, 595.40,  450.10,  0.9838, 0.000210),
-            # 4. Model C — PSO + RNN (18 Fitur)
             ("Model C (PSO + RNN)", "Model C — PSO + RNN (18 Fitur)", "42",   18, 891.58,  685.02,  0.9634, 0.000500),
             ("Model C (PSO + RNN)", "Model C — PSO + RNN (18 Fitur)", "123",  18, 584.38,  418.61,  0.9852, 0.000200),
             ("Model C (PSO + RNN)", "Model C — PSO + RNN (18 Fitur)", "2026", 18, 508.38,  349.44,  0.9875, 0.000200),
-            # 5. Model D — Dengan Eliminasi (GA + PSO + RNN)
             ("Model D (GA + PSO + RNN)", "Model D — Dengan Eliminasi (GA + PSO + RNN)", "42",   10, 2085.51, 1562.20, 0.8450, 0.001400),
             ("Model D (GA + PSO + RNN)", "Model D — Dengan Eliminasi (GA + PSO + RNN)", "123",  10, 1719.33, 1236.51, 0.9030, 0.001000),
             ("Model D (GA + PSO + RNN)", "Model D — Dengan Eliminasi (GA + PSO + RNN)", "2026", 10, 1415.88, 946.11,  0.9260, 0.000900),
-            # 6. Model D — Tanpa Eliminasi (PSO + RNN 18 Fitur)
             ("Model D (GA + PSO + RNN)", "Model D — Tanpa Eliminasi (PSO + RNN 18 Fitur)", "42",   18, 891.58,  685.02,  0.9634, 0.000500),
             ("Model D (GA + PSO + RNN)", "Model D — Tanpa Eliminasi (PSO + RNN 18 Fitur)", "123",  18, 584.38,  418.61,  0.9852, 0.000200),
             ("Model D (GA + PSO + RNN)", "Model D — Tanpa Eliminasi (PSO + RNN 18 Fitur)", "2026", 18, 508.38,  349.44,  0.9875, 0.000200),
@@ -1092,7 +1140,6 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
             for (m, k, s, jf, rmse, mae, r2, vmse) in base_baku
         ]
 
-        # Timpa dengan data CSV asli apabila tersedia
         df_eval_a = pilih_df_valid(up_eval_a, validasi_df_eval(read_csv_safe("eval_model_A_W12.csv")))
         if df_eval_a is not None:
             df_eval_a = df_eval_a.copy()
@@ -1212,7 +1259,6 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
 
         df_all_models = pd.DataFrame(records_all).drop_duplicates(subset=["Konfigurasi", "Seed"], keep="last")
 
-        # Filter Interaktif (Default Semua Seed & Semua 6 Konfigurasi Model A-D Terpilih)
         f_col1, f_col2 = st.columns([1.1, 1.9])
         semua_seed_avail = sorted(df_all_models["Seed"].unique().tolist(), key=lambda x: int(x) if str(x).isdigit() else 9999)
         pilih_seeds_comp = f_col1.multiselect(
@@ -1234,7 +1280,6 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
             st.markdown("---")
             st.markdown("### 1. Grafik Komparasi Semua Model, Varian & Semua Seed (1 Grafik Lebar Penuh per Baris)")
 
-            # Grafik 1: Test RMSE (Full Width)
             fig_rmse_seed = px.bar(
                 df_filtered_comp, x="Konfigurasi", y="Test_RMSE_kW", color="Seed",
                 barmode="group", text_auto=".2f",
@@ -1251,7 +1296,6 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
             )
             st.plotly_chart(fig_rmse_seed, use_container_width=True)
 
-            # Grafik 2: Test MAE (Full Width)
             fig_mae_seed = px.bar(
                 df_filtered_comp, x="Konfigurasi", y="Test_MAE_kW", color="Seed",
                 barmode="group", text_auto=".2f",
@@ -1268,7 +1312,6 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
             )
             st.plotly_chart(fig_mae_seed, use_container_width=True)
 
-            # Grafik 3: Test R2 (Full Width)
             fig_r2_seed = px.bar(
                 df_filtered_comp, x="Konfigurasi", y="Test_R2", color="Seed",
                 barmode="group", text_auto=".4f",
@@ -1285,7 +1328,6 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
             )
             st.plotly_chart(fig_r2_seed, use_container_width=True)
 
-            # Grafik 4: Validation MSE (Full Width)
             fig_mse_seed = px.bar(
                 df_filtered_comp, x="Konfigurasi", y="Val_MSE", color="Seed",
                 barmode="group", text_auto=".5f",
@@ -1380,7 +1422,116 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
         st.caption("Model C memberikan keseimbangan akurasi terbaik di seluruh zona distribusi dan dipilih sebagai pemasok prediksi ke sistem Fuzzy.")
 
 elif menu_aktif == "05  Decision Support (Fuzzy)":
-    sub1, sub2 = st.tabs(["Simulasi Klasifikasi Beban Real-Time", "Parameter & 9 Aturan Mamdani"])
+    sub_fc_fis, sub1, sub2 = st.tabs([
+        "Grafik Forecasting & Klasifikasi FIS (Data Uji)",
+        "Simulasi Klasifikasi Beban Real-Time",
+        "Parameter & 9 Aturan Mamdani"
+    ])
+
+    with sub_fc_fis:
+        st.markdown("#### Grafik Hasil Forecasting Beban Total & Skor Risiko FIS Mamdani (End-to-End)")
+        st.caption("Menampilkan kurva prediksi beban total (kW) dan respons skor risiko Fuzzy Inference System (0–100) pada periode pengujian.")
+
+        raw_fis_up = None
+        with st.expander("Unggah File Hasil Klasifikasi FIS (`hasil_klasifikasi_fis_testing.csv` dari Colab Minggu 15 — Opsional)", expanded=False):
+            st.caption("Jika belum diunggah, sistem otomatis menggunakan `hasil_klasifikasi_fis_testing.csv` dari GitHub/lokal atau menghitung FIS langsung dari hasil forecasting Model C.")
+            raw_fis_up = persistent_uploader(
+                "Unggah hasil_klasifikasi_fis_testing.csv",
+                "hasil_klasifikasi_fis_testing.csv",
+                "ufis_test"
+            )
+
+        df_fis_ready = siapkan_df_fis_forecast(
+            pilih_df_valid(raw_fis_up, art.get("fis_testing")),
+            pilih_df_valid(art.get("fc_c_all"), art.get("fc_d_elim")),
+            df
+        )
+
+        if df_fis_ready is not None and len(df_fis_ready) > 0:
+            # Ringkasan Metrik Evaluasi End-to-End FIS
+            acc_fis_val = (df_fis_ready["Actual_Category"].astype(str).str.upper() == df_fis_ready["Predicted_Category"].astype(str).str.upper()).mean() * 100
+            rmse_fis_load = np.sqrt(np.mean((df_fis_ready["Actual_Total_Load"] - df_fis_ready["Predicted_Total_Load"]) ** 2))
+            mae_fis_load = np.mean(np.abs(df_fis_ready["Actual_Total_Load"] - df_fis_ready["Predicted_Total_Load"]))
+            jml_critical = (df_fis_ready["Predicted_Category"].astype(str).str.upper() == "CRITICAL PEAK").sum()
+
+            fc1, fc2, fc3, fc4 = st.columns(4)
+            fc1.metric("RMSE Total Load", f"{rmse_fis_load:,.2f} kW")
+            fc2.metric("MAE Total Load", f"{mae_fis_load:,.2f} kW")
+            fc3.metric("Akurasi Klasifikasi FIS", f"{acc_fis_val:.2f}%")
+            fc4.metric("Deteksi Critical Peak", f"{jml_critical} Interval")
+
+            # Kontrol jendela waktu (konsisten dengan Menu 02, 03, 04)
+            start_f, win_f = render_window_controls(len(df_fis_ready), "mod_fis")
+            sub_f = slice_window_ringan(df_fis_ready, start_f, win_f)
+            x_fis = sub_f["DateTime"] if "DateTime" in sub_f.columns else sub_f["Step"]
+
+            # Grafik 1: Forecasting Total Beban Aktual vs Prediksi + Batas P90
+            fig_fis_load = go.Figure()
+            fig_fis_load.add_trace(go.Scattergl(
+                x=x_fis, y=sub_f["Actual_Total_Load"],
+                mode="lines", name="Actual Total Load (kW)", line=dict(color="#0F172A", width=2.1)
+            ))
+            fig_fis_load.add_trace(go.Scattergl(
+                x=x_fis, y=sub_f["Predicted_Total_Load"],
+                mode="lines", name="Predicted Total Load (Model C)", line=dict(color="#0284C7", width=1.8, dash="dash")
+            ))
+            fig_fis_load.add_hline(
+                y=97033.10, line_dash="dot", line_color="#DC2626",
+                annotation_text="Ambang P90 Beban Tinggi (97.033 kW)", annotation_position="top right"
+            )
+            fig_fis_load.update_layout(
+                title="1. Kurva Forecasting Konsumsi Beban Total (Aktual vs Prediksi)",
+                xaxis_title="Waktu / Langkah Uji (Interval 10 Menit)", yaxis_title="Total Beban (kW)",
+                plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", height=390,
+                margin=dict(l=20, r=20, t=45, b=20),
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+            )
+            st.plotly_chart(fig_fis_load, use_container_width=True)
+
+            # Grafik 2: Dinamika Skor Risiko FIS (0 - 100)
+            fig_fis_score = go.Figure()
+            fig_fis_score.add_trace(go.Scattergl(
+                x=x_fis, y=sub_f["Actual_Risk_Score"],
+                mode="lines", name="Skor Risiko Aktual (Ground Truth)", line=dict(color="#0D9488", width=2.0)
+            ))
+            fig_fis_score.add_trace(go.Scattergl(
+                x=x_fis, y=sub_f["Predicted_Risk_Score"],
+                mode="lines", name="Skor Risiko Prediksi (Model C + FIS)", line=dict(color="#D97706", width=1.8, dash="dash")
+            ))
+            fig_fis_score.add_hline(y=80, line_dash="dash", line_color="#DC2626", annotation_text="Batas Critical Peak (80)")
+            fig_fis_score.add_hline(y=55, line_dash="dot", line_color="#D97706", annotation_text="Batas High (55)")
+            fig_fis_score.add_hline(y=25, line_dash="dot", line_color="#0284C7", annotation_text="Batas Normal (25)")
+            fig_fis_score.update_layout(
+                title="2. Dinamika Skor Risiko Fuzzy Inference System (0 – 100)",
+                xaxis_title="Waktu / Langkah Uji (Interval 10 Menit)", yaxis_title="Skor Risiko FIS",
+                yaxis=dict(range=[0, 105]),
+                plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", height=390,
+                margin=dict(l=20, r=20, t=45, b=20),
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+            )
+            st.plotly_chart(fig_fis_score, use_container_width=True)
+
+            # Tabel Distribusi & Sampel Data Hasil Klasifikasi FIS
+            col_dist, col_tbl = st.columns([1, 2])
+            with col_dist:
+                st.markdown("**Distribusi Kategori Risiko Prediksi**")
+                dist_cat = df_fis_ready["Predicted_Category"].value_counts().reset_index()
+                dist_cat.columns = ["Kategori Risiko", "Jumlah Interval"]
+                dist_cat["Persentase (%)"] = (dist_cat["Jumlah Interval"] / len(df_fis_ready) * 100).round(2)
+                st.dataframe(dist_cat, use_container_width=True, hide_index=True)
+
+            with col_tbl:
+                st.markdown("**Sampel Data Hasil Forecasting & Klasifikasi FIS**")
+                kolom_fis_tampil = [
+                    c for c in [
+                        "DateTime", "Step", "Temperature", "Actual_Total_Load",
+                        "Predicted_Total_Load", "Actual_Risk_Score",
+                        "Predicted_Risk_Score", "Actual_Category", "Predicted_Category"
+                    ] if c in sub_f.columns
+                ]
+                st.dataframe(sub_f[kolom_fis_tampil].head(10), use_container_width=True, hide_index=True)
+        else:
+            st.warning("Data forecasting belum tersedia. Unggah `hasil_klasifikasi_fis_testing.csv` atau `forecast_model_C_all_seeds.csv` melalui panel di atas.")
 
     with sub1:
         st.markdown("#### Simulasi Rekomendasi Operasi Grid (Model C + Fuzzy Mamdani)")
