@@ -118,6 +118,21 @@ def normalisasi_df_forecast(df):
         df["Step"] = np.arange(len(df))
     return df
 
+def normalisasi_df_eval_d(df, default_varian=None):
+    """Memastikan kolom Varian tersedia pada DataFrame evaluasi Model D."""
+    if df is None or len(df) == 0:
+        return None
+    df = df.copy()
+    df.columns = [str(c).strip() for c in df.columns]
+    if "Varian" not in df.columns:
+        if "Model" in df.columns:
+            df["Varian"] = df["Model"]
+        elif default_varian is not None:
+            df["Varian"] = default_varian
+        else:
+            df["Varian"] = "Model D (GA + PSO + RNN)"
+    return df
+
 def slice_window_ringan(df_sub, start_step, window_size):
     """Memotong rentang langkah waktu agar grafik tidak rapat dan ringan di-zoom/slide."""
     if df_sub is None or len(df_sub) == 0:
@@ -223,8 +238,14 @@ def load_artifacts():
         artifacts["eval_b_all"] = pd.concat(eval_list, ignore_index=True)
 
     # Gabungan evaluasi Model D (Dengan vs Tanpa Eliminasi)
-    df_eval_d_elim = read_csv_safe("eval_model_D_dengan_eliminasi_all_seeds.csv")
-    df_eval_d_no_elim = read_csv_safe("eval_model_D_tanpa_eliminasi_all_seeds.csv")
+    df_eval_d_elim = normalisasi_df_eval_d(
+        read_csv_safe("eval_model_D_dengan_eliminasi_all_seeds.csv"),
+        default_varian="Dengan Eliminasi (GA + PSO)"
+    )
+    df_eval_d_no_elim = normalisasi_df_eval_d(
+        read_csv_safe("eval_model_D_tanpa_eliminasi_all_seeds.csv"),
+        default_varian="Tanpa Eliminasi (PSO 18 Fitur)"
+    )
     eval_d_list = [d for d in [df_eval_d_elim, df_eval_d_no_elim] if d is not None]
     if eval_d_list:
         artifacts["eval_d_all"] = pd.concat(eval_d_list, ignore_index=True)
@@ -761,7 +782,12 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
             df_fc_d_elim = normalisasi_df_forecast(up_fc_de)
         if up_fc_dne is not None:
             df_fc_d_no_elim = normalisasi_df_forecast(up_fc_dne)
-        eval_d_list = [d for d in [up_ev_de, up_ev_dne] if d is not None]
+        eval_d_list = [
+            d for d in [
+                normalisasi_df_eval_d(up_ev_de, default_varian="Dengan Eliminasi (GA + PSO)"),
+                normalisasi_df_eval_d(up_ev_dne, default_varian="Tanpa Eliminasi (PSO 18 Fitur)")
+            ] if d is not None
+        ]
         if eval_d_list:
             df_d_eval = pd.concat(eval_d_list, ignore_index=True)
 
@@ -851,23 +877,26 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
                 st.plotly_chart(fig_ov_d, use_container_width=True)
 
             with st.expander(f"Lihat Ringkasan Semua Zona (Zone 1, 2, 3) — Seed {pilih_seed_d}", expanded=False):
+                cols_zona_d = st.columns(3)
                 for z_i in range(1, 4):
-                    fig_zd = go.Figure()
-                    s_bd = slice_window_ringan(ref_df_d[ref_df_d["Seed"] == pilih_seed_d], start_idx_d, win_size_d)
-                    fig_zd.add_trace(go.Scattergl(x=s_bd["Step"], y=s_bd[f"Actual_Z{z_i}_kW"], mode="lines", name="Aktual", line=dict(color="#0F172A", width=1.8)))
-                    if df_fc_d_elim is not None and pilih_seed_d in df_fc_d_elim["Seed"].values:
-                        s_de = slice_window_ringan(df_fc_d_elim[df_fc_d_elim["Seed"] == pilih_seed_d], start_idx_d, win_size_d)
-                        fig_zd.add_trace(go.Scattergl(x=s_de["Step"], y=s_de[f"Pred_Z{z_i}_kW"], mode="lines", name="Dengan Eliminasi", line=dict(color="#0284C7", width=1.6, dash="dash")))
-                    if df_fc_d_no_elim is not None and pilih_seed_d in df_fc_d_no_elim["Seed"].values:
-                        s_dne = slice_window_ringan(df_fc_d_no_elim[df_fc_d_no_elim["Seed"] == pilih_seed_d], start_idx_d, win_size_d)
-                        fig_zd.add_trace(go.Scattergl(x=s_dne["Step"], y=s_dne[f"Pred_Z{z_i}_kW"], mode="lines", name="Tanpa Eliminasi", line=dict(color="#D97706", width=1.6, dash="dot")))
-                    fig_zd.update_layout(
-                        title=f"Zone {z_i} — Seed {pilih_seed_d}",
-                        xaxis_title="Langkah Waktu Uji", yaxis_title="Daya (kW)",
-                        plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", height=320,
-                        margin=dict(l=20, r=20, t=40, b=20)
-                    )
-                    st.plotly_chart(fig_zd, use_container_width=True)
+                    with cols_zona_d[z_i - 1]:
+                        fig_zd = go.Figure()
+                        s_bd = slice_window_ringan(ref_df_d[ref_df_d["Seed"] == pilih_seed_d], start_idx_d, win_size_d)
+                        fig_zd.add_trace(go.Scattergl(x=s_bd["Step"], y=s_bd[f"Actual_Z{z_i}_kW"], mode="lines", name="Aktual", line=dict(color="#0F172A", width=1.8)))
+                        if df_fc_d_elim is not None and pilih_seed_d in df_fc_d_elim["Seed"].values:
+                            s_de = slice_window_ringan(df_fc_d_elim[df_fc_d_elim["Seed"] == pilih_seed_d], start_idx_d, win_size_d)
+                            fig_zd.add_trace(go.Scattergl(x=s_de["Step"], y=s_de[f"Pred_Z{z_i}_kW"], mode="lines", name="Dengan Eliminasi", line=dict(color="#0284C7", width=1.6, dash="dash")))
+                        if df_fc_d_no_elim is not None and pilih_seed_d in df_fc_d_no_elim["Seed"].values:
+                            s_dne = slice_window_ringan(df_fc_d_no_elim[df_fc_d_no_elim["Seed"] == pilih_seed_d], start_idx_d, win_size_d)
+                            fig_zd.add_trace(go.Scattergl(x=s_dne["Step"], y=s_dne[f"Pred_Z{z_i}_kW"], mode="lines", name="Tanpa Eliminasi", line=dict(color="#D97706", width=1.6, dash="dot")))
+                        fig_zd.update_layout(
+                            title=f"Zone {z_i} — Seed {pilih_seed_d}",
+                            xaxis_title="Langkah Uji", yaxis_title="Daya (kW)",
+                            plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", height=300,
+                            margin=dict(l=15, r=15, t=38, b=20),
+                            showlegend=(z_i == 1)
+                        )
+                        st.plotly_chart(fig_zd, use_container_width=True)
         else:
             st.warning("Unggah file `forecast_model_D_dengan_eliminasi_all_seeds.csv` dan `forecast_model_D_tanpa_eliminasi_all_seeds.csv` melalui panel di atas.")
 
@@ -894,8 +923,9 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
         st.markdown("#### Rincian Fitur Terpilih & Tereliminasi per Seed dan Varian (Model D)")
         if df_d_eval is not None and "Fitur_Terpilih" in df_d_eval.columns:
             for _, row in df_d_eval.iterrows():
-                with st.expander(f"{row['Varian']} — Seed {row['Seed']} ({row['Jumlah_Fitur']}/18 Fitur | RMSE: {row['Test_RMSE_kW']} kW)"):
-                    st.write(f"**Fitur Terpilih ({row['Jumlah_Fitur']}):** {row['Fitur_Terpilih']}")
+                jml_fitur = row["Jumlah_Fitur"] if "Jumlah_Fitur" in row else "-"
+                with st.expander(f"{row['Varian']} — Seed {row['Seed']} ({jml_fitur}/18 Fitur | RMSE: {row['Test_RMSE_kW']} kW)"):
+                    st.write(f"**Fitur Terpilih ({jml_fitur}):** {row['Fitur_Terpilih']}")
                     if "Fitur_Dieliminasi" in row:
                         st.write(f"**Fitur Dieliminasi:** {row['Fitur_Dieliminasi']}")
         else:
@@ -912,7 +942,7 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
             test_r2_c = 0.8350
 
         if df_d_eval is not None and "Test_RMSE_kW" in df_d_eval.columns:
-            df_d_only = df_d_eval[df_d_eval["Varian"].str.contains("Dengan Eliminasi", na=False)] if "Varian" in df_d_eval.columns else df_d_eval
+            df_d_only = df_d_eval[df_d_eval["Varian"].astype(str).str.contains("Dengan Eliminasi", na=False)] if "Varian" in df_d_eval.columns else df_d_eval
             ref_eval_d = df_d_only if len(df_d_only) > 0 else df_d_eval
             test_rmse_d = round(float(ref_eval_d["Test_RMSE_kW"].mean()), 2)
             test_r2_d = round(float(ref_eval_d["Test_R2"].mean()), 4)
