@@ -472,7 +472,7 @@ with st.sidebar:
 
     st.markdown("---")
     st.markdown("**ARSITEKTUR UTAMA**")
-    st.caption("Model C — PSO + RNN (18 Fitur)")
+    st.caption("Model D — PSO + RNN (18 Fitur)")
     st.caption("Integrasi: FIS Mamdani (2 Input, 9 Rule)")
 
     if st.session_state["uploaded_cache"]:
