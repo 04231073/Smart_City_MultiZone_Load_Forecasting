@@ -527,7 +527,7 @@ header_context = {
         "status_sub": "2 Input (Beban & Suhu) | 9 Aturan",
         "target": "Forecasting & Rekomendasi Operasi",
         "target_sub": "Very Low | Normal | High | Critical",
-        "modul_val": "Model C + FIS",
+        "modul_val": "Model D + FIS",
         "modul_sub": "Akurasi Klasifikasi Uji: 94,82%"
     }
 }
