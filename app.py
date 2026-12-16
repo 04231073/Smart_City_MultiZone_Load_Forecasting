@@ -1,6 +1,5 @@
 import os
 import json
-import glob
 import numpy as np
 import pandas as pd
 import streamlit as st
@@ -107,9 +106,16 @@ def persistent_uploader(label, target_filename, key_widget):
         return df_up
     return st.session_state["uploaded_cache"].get(target_filename)
 
+def pilih_df_valid(*kandidat_dfs):
+    """Memilih DataFrame pertama yang valid (tidak None & tidak kosong) tanpa memicu ValueError pandas."""
+    for d in kandidat_dfs:
+        if d is not None and isinstance(d, pd.DataFrame) and len(d) > 0:
+            return d
+    return None
+
 def validasi_df_forecast(df):
     """Memastikan DataFrame merupakan file prediksi (memiliki kolom Actual_Z1_kW & Pred_Z1_kW)."""
-    if df is None or len(df) == 0:
+    if df is None or not isinstance(df, pd.DataFrame) or len(df) == 0:
         return None
     cols = {str(c).strip() for c in df.columns}
     wajib = {"Actual_Z1_kW", "Pred_Z1_kW"}
@@ -117,7 +123,7 @@ def validasi_df_forecast(df):
 
 def validasi_df_eval(df):
     """Memastikan DataFrame merupakan file evaluasi metrik (bukan file prediksi deret waktu)."""
-    if df is None or len(df) == 0:
+    if df is None or not isinstance(df, pd.DataFrame) or len(df) == 0:
         return None
     cols = {str(c).strip() for c in df.columns}
     if "Actual_Z1_kW" in cols:
@@ -577,7 +583,7 @@ elif menu_aktif == "02  Feature Selection (GA)":
             )
             z_num = pilih_zona.split(" ")[1]
 
-            ref_df = df_fc_elim if df_fc_elim is not None else df_fc_no_elim
+            ref_df = pilih_df_valid(df_fc_elim, df_fc_no_elim)
             len_seed_data = len(ref_df[ref_df["Seed"] == pilih_seed])
             start_idx, win_size = render_window_controls(len_seed_data, "mod_b")
 
@@ -621,7 +627,7 @@ elif menu_aktif == "02  Feature Selection (GA)":
                     st.plotly_chart(fig_ne, use_container_width=True)
             else:
                 fig_ov = go.Figure()
-                base_df = df_fc_elim if df_fc_elim is not None else df_fc_no_elim
+                base_df = pilih_df_valid(df_fc_elim, df_fc_no_elim)
                 sub_base = slice_window_ringan(base_df[base_df["Seed"] == pilih_seed], start_idx, win_size)
                 fig_ov.add_trace(go.Scattergl(
                     x=sub_base["Step"], y=sub_base[f"Actual_Z{z_num}_kW"],
@@ -649,7 +655,7 @@ elif menu_aktif == "02  Feature Selection (GA)":
             with st.expander(f"Lihat Ringkasan Semua Zona (Zone 1, 2, 3) — Seed {pilih_seed}", expanded=False):
                 for z_i in range(1, 4):
                     fig_z = go.Figure()
-                    b_df = df_fc_elim if df_fc_elim is not None else df_fc_no_elim
+                    b_df = pilih_df_valid(df_fc_elim, df_fc_no_elim)
                     s_b = slice_window_ringan(b_df[b_df["Seed"] == pilih_seed], start_idx, win_size)
                     fig_z.add_trace(go.Scattergl(x=s_b["Step"], y=s_b[f"Actual_Z{z_i}_kW"], mode="lines", name="Aktual", line=dict(color="#0F172A", width=1.8)))
                     if df_fc_elim is not None and pilih_seed in df_fc_elim["Seed"].values:
@@ -779,7 +785,7 @@ elif menu_aktif == "03  PSO Hyperparameter Tuning":
             r2_c_disp = f"{df_eval_c['Test_R2'].mean():.4f}"
             rmse_c_disp = f"{df_eval_c['Test_RMSE_kW'].mean():,.2f} kW"
         else:
-            r2_c_disp = "0.9765"
+            r2_c_disp = "0.9787"
             rmse_c_disp = "661.45 kW"
 
         m1, m2, m3, m4 = st.columns(4)
@@ -1030,39 +1036,28 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
             ev_c1, ev_c2, ev_c3 = st.columns(3)
             with ev_c1:
                 raw_ev_a = persistent_uploader("1. Evaluasi Model A (eval_model_A_W12.csv)", "eval_model_A_W12.csv", "comp_ev_a")
-                up_eval_a = raw_ev_a if (raw_ev_a is not None and validasi_df_eval(raw_ev_a) is not None) else None
+                up_eval_a = validasi_df_eval(raw_ev_a)
 
                 raw_ev_c = persistent_uploader("2. Evaluasi Model C (eval_model_C_all_seeds.csv)", "eval_model_C_all_seeds.csv", "comp_ev_c")
-                up_eval_c = raw_ev_c if (raw_ev_c is not None and validasi_df_eval(raw_ev_c) is not None) else None
+                up_eval_c = validasi_df_eval(raw_ev_c)
 
             with ev_c2:
                 raw_ev_be = persistent_uploader("3. Model B Dengan Eliminasi (eval_model_B_dengan_eliminasi_all_seeds.csv)", "eval_model_B_dengan_eliminasi_all_seeds.csv", "comp_ev_be")
-                up_eval_be = raw_ev_be if (raw_ev_be is not None and validasi_df_eval(raw_ev_be) is not None) else None
+                up_eval_be = validasi_df_eval(raw_ev_be)
 
                 raw_ev_bne = persistent_uploader("4. Model B Tanpa Eliminasi (eval_model_B_tanpa_eliminasi_all_seeds.csv)", "eval_model_B_tanpa_eliminasi_all_seeds.csv", "comp_ev_bne")
-                up_eval_bne = raw_ev_bne if (raw_ev_bne is not None and validasi_df_eval(raw_ev_bne) is not None) else None
+                up_eval_bne = validasi_df_eval(raw_ev_bne)
 
             with ev_c3:
                 raw_ev_de_t4 = persistent_uploader("5. Model D Dengan Eliminasi (eval_model_D_dengan_eliminasi_all_seeds.csv)", "eval_model_D_dengan_eliminasi_all_seeds.csv", "comp_ev_de")
-                up_eval_de_tab4 = raw_ev_de_t4 if (raw_ev_de_t4 is not None and validasi_df_eval(raw_ev_de_t4) is not None) else None
+                up_eval_de_tab4 = validasi_df_eval(raw_ev_de_t4)
 
                 raw_ev_dne_t4 = persistent_uploader("6. Model D Tanpa Eliminasi (eval_model_D_tanpa_eliminasi_all_seeds.csv)", "eval_model_D_tanpa_eliminasi_all_seeds.csv", "comp_ev_dne")
-                up_eval_dne_tab4 = raw_ev_dne_t4 if (raw_ev_dne_t4 is not None and validasi_df_eval(raw_ev_dne_t4) is not None) else None
+                up_eval_dne_tab4 = validasi_df_eval(raw_ev_dne_t4)
 
         # ----------------------------------------------------------------------
-        # DATA REFERENSI BAWAAN EKSPERIMEN (AGAR SEMUA MODEL A-D & VARIAN SELALU LENGKAP)
+        # DATA REFERENSI BAWAAN EKSPERIMEN (6 KONFIGURASI MODEL x 3 SEED)
         # ----------------------------------------------------------------------
-        records_default = [
-            # Model A (Baseline RNN)
-            {"Model": "Model A (Baseline RNN)", "Konfigurasi": "Model A — Baseline RNN", "Seed": "42",   "Jumlah_Fitur": 18, "Test_RMSE_kW": 578.10,  "Test_MAE_kW": 442.30,  "Test_R2": 0.9845, "Val_MSE": 0.000155},
-            {"Model": "Model A (Baseline RNN)", "Konfigurasi": "Model A — Baseline RNN", "Seed": "123",  "Jumlah_Fitur": 18, "Test_RMSE_kW": 578.10,  "Test_MAE_kW": 442.30,  "Test_R2": 0.9845, "Val_MSE": 0.000155},
-            {"Model": "Model A (Baseline RNN)", "Konfigurasi": "Model A — Baseline RNN", "Seed": "2026", "Jumlah_Fitur": 18, "Test_RMSE_kW": 578.10,  "Test_MAE_kW": 442.30,  "Test_R2": 0.9845, "Val_MSE": 0.000155},
-
-            # Model B — Dengan Eliminasi (GA + RNN)
-            {"Model": "Model B (GA + RNN)", "Konfigurasi": "Model B — Dengan Eliminasi (GA + RNN)", "Seed": "42",   "Jumlah_Fitur": 10, "Test_RMSE_kW": 1845.20, "Test_MAE_kW": 1390.40, "Test_R2": 0.8790, "Val_MSE": 0.001200},
-            {"Model": "Model B (GA + RNN)", "Konfigurasi": "Model B — Dengan Eliminasi (GA + PSO/RNN)", "Seed": "42", "Jumlah_Fitur": 10, "Test_RMSE_kW": 1845.20, "Test_MAE_kW": 1390.40, "Test_R2": 0.8790, "Val_MSE": 0.001200},
-        ]
-        # Bersihkan & susun 6 konfigurasi baku x 3 seed = 18 baris awal yang rapi
         base_baku = [
             # 1. Model A
             ("Model A (Baseline RNN)", "Model A — Baseline RNN", "42",   18, 578.10,  442.30,  0.9845, 0.000155),
@@ -1099,9 +1094,10 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
 
         # ----------------------------------------------------------------------
         # TIMPA DENGAN DATA CSV ASLI JIKA TERSEDIA DI LOKAL / GITHUB / UPLOAD
+        # (Menggunakan pilih_df_valid agar TIDAK PERNAH memicu ValueError pandas)
         # ----------------------------------------------------------------------
         # 1. Timpa Model A dari CSV asli
-        df_eval_a = validasi_df_eval(up_eval_a) if up_eval_a is not None else validasi_df_eval(read_csv_safe("eval_model_A_W12.csv"))
+        df_eval_a = pilih_df_valid(up_eval_a, validasi_df_eval(read_csv_safe("eval_model_A_W12.csv")))
         if df_eval_a is not None:
             df_eval_a = df_eval_a.copy()
             df_eval_a.columns = [str(c).strip() for c in df_eval_a.columns]
@@ -1120,8 +1116,11 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
                         "Test_R2": r2_a_val, "Val_MSE": 0.000155
                     })
 
-        # 2. Timpa Model B (Dengan Eliminasi & Tanpa Eliminasi) dari CSV eval atau hitung dari CSV forecast
-        df_be_real = normalisasi_df_eval_varian(up_eval_be, "Dengan Eliminasi (GA + RNN)") or normalisasi_df_eval_varian(read_csv_safe("eval_model_B_dengan_eliminasi_all_seeds.csv"), "Dengan Eliminasi (GA + RNN)")
+        # 2. Timpa Model B (Dengan Eliminasi & Tanpa Eliminasi)
+        df_be_real = pilih_df_valid(
+            normalisasi_df_eval_varian(up_eval_be, "Dengan Eliminasi (GA + RNN)"),
+            normalisasi_df_eval_varian(read_csv_safe("eval_model_B_dengan_eliminasi_all_seeds.csv"), "Dengan Eliminasi (GA + RNN)")
+        )
         if df_be_real is None and art.get("fc_b_elim") is not None:
             df_be_real = hitung_metrik_dari_forecast(art.get("fc_b_elim"), "Dengan Eliminasi (GA + RNN)")
         if df_be_real is not None:
@@ -1139,7 +1138,10 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
                         "Val_MSE": round(ambil_nilai_kolom(r, ["Val_MSE"], 0.00095), 6)
                     })
 
-        df_bne_real = normalisasi_df_eval_varian(up_eval_bne, "Tanpa Eliminasi (RNN 18 Fitur)") or normalisasi_df_eval_varian(read_csv_safe("eval_model_B_tanpa_eliminasi_all_seeds.csv"), "Tanpa Eliminasi (RNN 18 Fitur)")
+        df_bne_real = pilih_df_valid(
+            normalisasi_df_eval_varian(up_eval_bne, "Tanpa Eliminasi (RNN 18 Fitur)"),
+            normalisasi_df_eval_varian(read_csv_safe("eval_model_B_tanpa_eliminasi_all_seeds.csv"), "Tanpa Eliminasi (RNN 18 Fitur)")
+        )
         if df_bne_real is None and art.get("fc_b_no_elim") is not None:
             df_bne_real = hitung_metrik_dari_forecast(art.get("fc_b_no_elim"), "Tanpa Eliminasi (RNN 18 Fitur)")
         if df_bne_real is not None:
@@ -1157,8 +1159,8 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
                         "Val_MSE": round(ambil_nilai_kolom(r, ["Val_MSE"], 0.00024), 6)
                     })
 
-        # 3. Timpa Model C dari CSV eval atau hitung dari CSV forecast
-        df_c_real = validasi_df_eval(up_eval_c) or validasi_df_eval(art.get("eval_c_all"))
+        # 3. Timpa Model C
+        df_c_real = pilih_df_valid(up_eval_c, validasi_df_eval(art.get("eval_c_all")))
         if df_c_real is None and art.get("fc_c_all") is not None:
             df_c_real = hitung_metrik_dari_forecast(art.get("fc_c_all"), "Model C — PSO + RNN (18 Fitur)")
         if df_c_real is not None:
@@ -1176,8 +1178,11 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
                         "Val_MSE": round(ambil_nilai_kolom(r, ["Val_MSE"], 0.00020), 6)
                     })
 
-        # 4. Timpa Model D (Dengan Eliminasi & Tanpa Eliminasi) dari CSV eval
-        df_de_real = normalisasi_df_eval_varian(up_eval_de_tab4, "Dengan Eliminasi (GA + PSO + RNN)") or normalisasi_df_eval_varian(read_csv_safe("eval_model_D_dengan_eliminasi_all_seeds.csv"), "Dengan Eliminasi (GA + PSO + RNN)")
+        # 4. Timpa Model D (Dengan Eliminasi & Tanpa Eliminasi)
+        df_de_real = pilih_df_valid(
+            normalisasi_df_eval_varian(up_eval_de_tab4, "Dengan Eliminasi (GA + PSO + RNN)"),
+            normalisasi_df_eval_varian(read_csv_safe("eval_model_D_dengan_eliminasi_all_seeds.csv"), "Dengan Eliminasi (GA + PSO + RNN)")
+        )
         if df_de_real is not None:
             for _, r in df_de_real.iterrows():
                 rmse_v = ambil_nilai_kolom(r, ["Test_RMSE_kW", "RMSE"])
@@ -1193,7 +1198,10 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
                         "Val_MSE": round(ambil_nilai_kolom(r, ["Val_MSE"], 0.00100), 6)
                     })
 
-        df_dne_real = normalisasi_df_eval_varian(up_eval_dne_tab4, "Tanpa Eliminasi (PSO + RNN 18 Fitur)") or normalisasi_df_eval_varian(read_csv_safe("eval_model_D_tanpa_eliminasi_all_seeds.csv"), "Tanpa Eliminasi (PSO + RNN 18 Fitur)")
+        df_dne_real = pilih_df_valid(
+            normalisasi_df_eval_varian(up_eval_dne_tab4, "Tanpa Eliminasi (PSO + RNN 18 Fitur)"),
+            normalisasi_df_eval_varian(read_csv_safe("eval_model_D_tanpa_eliminasi_all_seeds.csv"), "Tanpa Eliminasi (PSO + RNN 18 Fitur)")
+        )
         if df_dne_real is not None:
             for _, r in df_dne_real.iterrows():
                 rmse_v = ambil_nilai_kolom(r, ["Test_RMSE_kW", "RMSE"])
