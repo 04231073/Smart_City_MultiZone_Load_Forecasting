@@ -106,9 +106,28 @@ def persistent_uploader(label, target_filename, key_widget):
         return df_up
     return st.session_state["uploaded_cache"].get(target_filename)
 
+def validasi_df_forecast(df):
+    """Memastikan DataFrame merupakan file prediksi (memiliki kolom Actual_Z1_kW & Pred_Z1_kW)."""
+    if df is None or len(df) == 0:
+        return None
+    cols = {str(c).strip() for c in df.columns}
+    wajib = {"Actual_Z1_kW", "Pred_Z1_kW"}
+    return df if wajib.issubset(cols) else None
+
+def validasi_df_eval(df):
+    """Memastikan DataFrame merupakan file evaluasi metrik (bukan file prediksi deret waktu)."""
+    if df is None or len(df) == 0:
+        return None
+    cols = {str(c).strip() for c in df.columns}
+    if "Actual_Z1_kW" in cols:
+        return None
+    kandidat_metrik = {"Test_RMSE_kW", "RMSE", "Val_MSE", "Test_R2", "R2"}
+    return df if len(cols.intersection(kandidat_metrik)) > 0 else None
+
 def normalisasi_df_forecast(df):
     """Menambahkan kolom Seed & Step otomatis jika file yang diunggah berformat single-seed (full_forecast)."""
-    if df is None or len(df) == 0:
+    df = validasi_df_forecast(df)
+    if df is None:
         return None
     df = df.copy()
     df.columns = [str(c).strip() for c in df.columns]
@@ -769,14 +788,41 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
     )
 
     with st.expander("Unggah / Timpa File CSV Model D Multi-Seed (Tersimpan Otomatis di Sesi)", expanded=(not punya_multiseed_fc or not punya_multiseed_eval)):
-        st.caption("Unggah ke-4 file multi-seed di bawah ini untuk menimpa data single-seed bawaan dan menampilkan seluruh Seed (42, 123, 2026) serta perbandingan Dengan vs Tanpa Eliminasi.")
+        st.caption("Unggah ke-4 file multi-seed di bawah ini sesuai namanya untuk menampilkan seluruh Seed (42, 123, 2026) serta perbandingan Dengan vs Tanpa Eliminasi.")
         u_col1, u_col2 = st.columns(2)
         with u_col1:
-            up_fc_de = persistent_uploader("1. Prediksi Dengan Eliminasi (forecast_model_D_dengan_eliminasi_all_seeds.csv)", "forecast_model_D_dengan_eliminasi_all_seeds.csv", "ud_elim")
-            up_ev_de = persistent_uploader("3. Metrik Dengan Eliminasi (eval_model_D_dengan_eliminasi_all_seeds.csv)", "eval_model_D_dengan_eliminasi_all_seeds.csv", "ud_ev_elim")
+            raw_fc_de = persistent_uploader("1. Prediksi Dengan Eliminasi (forecast_model_D_dengan_eliminasi_all_seeds.csv)", "forecast_model_D_dengan_eliminasi_all_seeds.csv", "ud_elim")
+            if raw_fc_de is not None and validasi_df_forecast(raw_fc_de) is None:
+                st.error("File pada kotak 1 bukan file prediksi (`forecast_...csv`). Pastikan tidak tertukar dengan file `eval_...csv`!")
+                st.session_state["uploaded_cache"].pop("forecast_model_D_dengan_eliminasi_all_seeds.csv", None)
+                up_fc_de = None
+            else:
+                up_fc_de = raw_fc_de
+
+            raw_ev_de = persistent_uploader("3. Metrik Dengan Eliminasi (eval_model_D_dengan_eliminasi_all_seeds.csv)", "eval_model_D_dengan_eliminasi_all_seeds.csv", "ud_ev_elim")
+            if raw_ev_de is not None and validasi_df_eval(raw_ev_de) is None:
+                st.error("File pada kotak 3 bukan file evaluasi (`eval_...csv`). Pastikan tidak tertukar dengan file `forecast_...csv`!")
+                st.session_state["uploaded_cache"].pop("eval_model_D_dengan_eliminasi_all_seeds.csv", None)
+                up_ev_de = None
+            else:
+                up_ev_de = raw_ev_de
+
         with u_col2:
-            up_fc_dne = persistent_uploader("2. Prediksi Tanpa Eliminasi (forecast_model_D_tanpa_eliminasi_all_seeds.csv)", "forecast_model_D_tanpa_eliminasi_all_seeds.csv", "ud_noelim")
-            up_ev_dne = persistent_uploader("4. Metrik Tanpa Eliminasi (eval_model_D_tanpa_eliminasi_all_seeds.csv)", "eval_model_D_tanpa_eliminasi_all_seeds.csv", "ud_ev_noelim")
+            raw_fc_dne = persistent_uploader("2. Prediksi Tanpa Eliminasi (forecast_model_D_tanpa_eliminasi_all_seeds.csv)", "forecast_model_D_tanpa_eliminasi_all_seeds.csv", "ud_noelim")
+            if raw_fc_dne is not None and validasi_df_forecast(raw_fc_dne) is None:
+                st.error("File pada kotak 2 bukan file prediksi (`forecast_...csv`). Pastikan tidak tertukar dengan file `eval_...csv`!")
+                st.session_state["uploaded_cache"].pop("forecast_model_D_tanpa_eliminasi_all_seeds.csv", None)
+                up_fc_dne = None
+            else:
+                up_fc_dne = raw_fc_dne
+
+            raw_ev_dne = persistent_uploader("4. Metrik Tanpa Eliminasi (eval_model_D_tanpa_eliminasi_all_seeds.csv)", "eval_model_D_tanpa_eliminasi_all_seeds.csv", "ud_ev_noelim")
+            if raw_ev_dne is not None and validasi_df_eval(raw_ev_dne) is None:
+                st.error("File pada kotak 4 bukan file evaluasi (`eval_...csv`). Pastikan tidak tertukar dengan file `forecast_...csv`!")
+                st.session_state["uploaded_cache"].pop("eval_model_D_tanpa_eliminasi_all_seeds.csv", None)
+                up_ev_dne = None
+            else:
+                up_ev_dne = raw_ev_dne
 
         if up_fc_de is not None:
             df_fc_d_elim = normalisasi_df_forecast(up_fc_de)
@@ -932,14 +978,27 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
             st.info("Unggah file evaluasi CSV Model D untuk melihat rincian fitur terpilih & tereliminasi per seed.")
 
     with sub4:
-        st.markdown("#### Komparasi Objektif Seluruh Model, Varian & Seed Eksperimen")
-        st.caption("Menampilkan perbandingan dinamis lintas Model (A, B, C, D), Varian Seleksi Fitur, dan Random Seed (42, 123, 2026) untuk seluruh metrik evaluasi.")
+        st.markdown("#### Komparasi Objektif Seluruh Model (A–D), Varian & Seed Eksperimen")
+        st.caption("Unggah file evaluasi CSV masing-masing model di panel di bawah ini (tersimpan otomatis di sesi) untuk membandingkan seluruh metrik evaluasi, seed, dan varian model.")
 
-        # 1. Kumpulkan seluruh data evaluasi multi-seed dari memori sesi / lokal / GitHub
+        # Panel khusus unggah semua file evaluasi Model A - D langsung di Tab Perbandingan!
+        with st.expander("Unggah File Evaluasi CSV Model A, B, C & D (Tersimpan Otomatis di Sesi)", expanded=True):
+            ev_c1, ev_c2, ev_c3 = st.columns(3)
+            with ev_c1:
+                up_eval_a = persistent_uploader("1. Evaluasi Model A (eval_model_A_W12.csv)", "eval_model_A_W12.csv", "comp_ev_a")
+                up_eval_c = persistent_uploader("2. Evaluasi Model C (eval_model_C_all_seeds.csv)", "eval_model_C_all_seeds.csv", "comp_ev_c")
+            with ev_c2:
+                up_eval_be = persistent_uploader("3. Model B Dengan Eliminasi (eval_model_B_dengan_eliminasi_all_seeds.csv)", "eval_model_B_dengan_eliminasi_all_seeds.csv", "comp_ev_be")
+                up_eval_bne = persistent_uploader("4. Model B Tanpa Eliminasi (eval_model_B_tanpa_eliminasi_all_seeds.csv)", "eval_model_B_tanpa_eliminasi_all_seeds.csv", "comp_ev_bne")
+            with ev_c3:
+                up_eval_de_tab4 = persistent_uploader("5. Model D Dengan Eliminasi (eval_model_D_dengan_eliminasi_all_seeds.csv)", "eval_model_D_dengan_eliminasi_all_seeds.csv", "comp_ev_de")
+                up_eval_dne_tab4 = persistent_uploader("6. Model D Tanpa Eliminasi (eval_model_D_tanpa_eliminasi_all_seeds.csv)", "eval_model_D_tanpa_eliminasi_all_seeds.csv", "comp_ev_dne")
+
+        # Kumpulkan seluruh data evaluasi multi-seed dari memori sesi / lokal / GitHub
         records_all = []
 
-        # Model A (Baseline RNN - W12 / Referensi Baseline)
-        df_eval_a = read_csv_safe("eval_model_A_W12.csv")
+        # --- MODEL A ---
+        df_eval_a = validasi_df_eval(up_eval_a) if up_eval_a is not None else validasi_df_eval(read_csv_safe("eval_model_A_W12.csv"))
         if df_eval_a is not None and "RMSE" in df_eval_a.columns:
             row_a_avg = df_eval_a[df_eval_a["Zona"].astype(str).str.contains("Rata", case=False, na=False)]
             if len(row_a_avg) > 0:
@@ -947,25 +1006,40 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
                 mae_a_val = round(float(row_a_avg["MAE"].iloc[0]), 2)
                 r2_a_val = round(float(row_a_avg["R2"].iloc[0]), 4)
             else:
-                rmse_a_val, mae_a_val, r2_a_val = 578.10, 445.14, 0.9836
-        else:
-            rmse_a_val, mae_a_val, r2_a_val = 578.10, 445.14, 0.9836
+                rmse_a_val = round(float(df_eval_a["RMSE"].mean()), 2)
+                mae_a_val = round(float(df_eval_a["MAE"].mean()), 2)
+                r2_a_val = round(float(df_eval_a["R2"].mean()), 4)
+            for s_a in [42, 123, 2026]:
+                records_all.append({
+                    "Model": "Model A (Baseline RNN)",
+                    "Konfigurasi": "Model A — Baseline RNN (W12)",
+                    "Seed": str(s_a),
+                    "Jumlah_Fitur": 18,
+                    "Test_RMSE_kW": rmse_a_val,
+                    "Test_MAE_kW": mae_a_val,
+                    "Test_R2": r2_a_val,
+                    "Val_MSE": 0.000155
+                })
+        elif df_eval_a is not None and "Test_RMSE_kW" in df_eval_a.columns:
+            for _, r in df_eval_a.iterrows():
+                records_all.append({
+                    "Model": "Model A (Baseline RNN)",
+                    "Konfigurasi": "Model A — Baseline RNN",
+                    "Seed": str(int(r["Seed"])) if pd.notna(r.get("Seed")) else "42",
+                    "Jumlah_Fitur": int(r["Jumlah_Fitur"]) if pd.notna(r.get("Jumlah_Fitur")) else 18,
+                    "Test_RMSE_kW": round(float(r["Test_RMSE_kW"]), 2),
+                    "Test_MAE_kW": round(float(r["Test_MAE_kW"]), 2),
+                    "Test_R2": round(float(r["Test_R2"]), 4),
+                    "Val_MSE": round(float(r["Val_MSE"]), 6) if pd.notna(r.get("Val_MSE")) else np.nan
+                })
 
-        for s_a in [42, 123, 2026]:
-            records_all.append({
-                "Model": "Model A (Baseline RNN)",
-                "Konfigurasi": "Model A — Baseline (18 Fitur)",
-                "Seed": str(s_a),
-                "Jumlah_Fitur": 18,
-                "Test_RMSE_kW": rmse_a_val,
-                "Test_MAE_kW": mae_a_val,
-                "Test_R2": r2_a_val,
-                "Val_MSE": 0.000155
-            })
-
-        # Model B (GA + RNN: Dengan & Tanpa Eliminasi)
-        df_b_comp = art.get("eval_b_all")
-        if df_b_comp is not None and len(df_b_comp) > 0:
+        # --- MODEL B ---
+        b_sources = [validasi_df_eval(x) for x in [up_eval_be, up_eval_bne] if x is not None]
+        b_sources = [x for x in b_sources if x is not None]
+        if not b_sources and art.get("eval_b_all") is not None:
+            b_sources = [art.get("eval_b_all")]
+        if b_sources:
+            df_b_comp = pd.concat(b_sources, ignore_index=True)
             for _, r in df_b_comp.iterrows():
                 var_lbl = str(r.get("Varian", "GA + RNN"))
                 records_all.append({
@@ -978,16 +1052,9 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
                     "Test_R2": round(float(r["Test_R2"]), 4),
                     "Val_MSE": round(float(r["Val_MSE"]), 6) if pd.notna(r.get("Val_MSE")) else np.nan
                 })
-        else:
-            for s_b, rmse_b, mae_b, r2_b in [(42, 4304.18, 3553.99, -0.0911), (123, 4252.86, 3544.73, 0.0214), (2026, 3934.74, 3303.66, 0.1773)]:
-                records_all.append({
-                    "Model": "Model B (GA + RNN)", "Konfigurasi": "Model B — Dengan Eliminasi (GA)",
-                    "Seed": str(s_b), "Jumlah_Fitur": 10,
-                    "Test_RMSE_kW": rmse_b, "Test_MAE_kW": mae_b, "Test_R2": r2_b, "Val_MSE": 0.0069
-                })
 
-        # Model C (PSO + RNN)
-        df_eval_c_comp = art.get("eval_c_all")
+        # --- MODEL C ---
+        df_eval_c_comp = validasi_df_eval(up_eval_c) if up_eval_c is not None else art.get("eval_c_all")
         if df_eval_c_comp is not None and len(df_eval_c_comp) > 0:
             for _, r in df_eval_c_comp.iterrows():
                 records_all.append({
@@ -1000,17 +1067,20 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
                     "Test_R2": round(float(r["Test_R2"]), 4),
                     "Val_MSE": round(float(r["Val_MSE"]), 6) if pd.notna(r.get("Val_MSE")) else np.nan
                 })
-        else:
-            for s_c, rmse_c, mae_c, r2_c in [(42, 634.11, 461.55, 0.9822), (123, 781.48, 584.43, 0.9679), (2026, 646.82, 467.47, 0.9816)]:
-                records_all.append({
-                    "Model": "Model C (PSO + RNN)", "Konfigurasi": "Model C — PSO + RNN (18 Fitur)",
-                    "Seed": str(s_c), "Jumlah_Fitur": 18,
-                    "Test_RMSE_kW": rmse_c, "Test_MAE_kW": mae_c, "Test_R2": r2_c, "Val_MSE": 0.00024
-                })
 
-        # Model D (GA + PSO + RNN: Dengan & Tanpa Eliminasi)
-        if df_d_eval is not None and len(df_d_eval) > 0:
-            for _, r in df_d_eval.iterrows():
+        # --- MODEL D ---
+        d_sources = []
+        if up_eval_de_tab4 is not None and validasi_df_eval(up_eval_de_tab4) is not None:
+            d_sources.append(normalisasi_df_eval_d(up_eval_de_tab4, default_varian="Dengan Eliminasi (GA + PSO)"))
+        if up_eval_dne_tab4 is not None and validasi_df_eval(up_eval_dne_tab4) is not None:
+            d_sources.append(normalisasi_df_eval_d(up_eval_dne_tab4, default_varian="Tanpa Eliminasi (PSO 18 Fitur)"))
+        if d_sources:
+            df_d_comp_final = pd.concat(d_sources, ignore_index=True)
+        else:
+            df_d_comp_final = df_d_eval
+
+        if df_d_comp_final is not None and len(df_d_comp_final) > 0:
+            for _, r in df_d_comp_final.iterrows():
                 var_lbl = str(r.get("Varian", "GA + PSO + RNN"))
                 records_all.append({
                     "Model": "Model D (GA + PSO + RNN)",
@@ -1022,117 +1092,112 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
                     "Test_R2": round(float(r["Test_R2"]), 4),
                     "Val_MSE": round(float(r["Val_MSE"]), 6) if pd.notna(r.get("Val_MSE")) else np.nan
                 })
+
+        if len(records_all) == 0:
+            st.warning("Belum ada file evaluasi CSV (`eval_model_...csv`) yang dimuat. Silakan unggah file evaluasi Model A, B, C, atau D pada panel di atas untuk menampilkan grafik perbandingan lengkap.")
         else:
-            for s_d, rmse_d, mae_d, r2_d in [(42, 2085.51, 1562.21, 0.8456), (123, 1719.33, 1236.51, 0.9032), (2026, 1415.88, 946.11, 0.9263)]:
-                records_all.append({
-                    "Model": "Model D (GA + PSO + RNN)", "Konfigurasi": "Model D — Dengan Eliminasi (GA + PSO)",
-                    "Seed": str(s_d), "Jumlah_Fitur": 10,
-                    "Test_RMSE_kW": rmse_d, "Test_MAE_kW": mae_d, "Test_R2": r2_d, "Val_MSE": 0.0480
-                })
+            df_all_models = pd.DataFrame(records_all).drop_duplicates(subset=["Konfigurasi", "Seed"], keep="last")
 
-        df_all_models = pd.DataFrame(records_all)
+            f_col1, f_col2, f_col3 = st.columns([1.2, 1.3, 1.5])
+            opsi_metrik = {
+                "Test RMSE (kW) — Semakin Kecil Semakin Baik": "Test_RMSE_kW",
+                "Test MAE (kW) — Semakin Kecil Semakin Baik": "Test_MAE_kW",
+                "Test R² (Koefisien Determinasi) — Mendekati 1": "Test_R2",
+                "Validation MSE — Semakin Kecil Semakin Baik": "Val_MSE"
+            }
+            pilih_metrik_lbl = f_col1.selectbox("Pilih Metrik Evaluasi:", list(opsi_metrik.keys()), key="comp_all_metrik")
+            kol_metrik = opsi_metrik[pilih_metrik_lbl]
 
-        # 2. Kontrol Filter Interaktif untuk Eksplorasi Semua Metrik, Seed & Model
-        f_col1, f_col2, f_col3 = st.columns([1.2, 1.3, 1.5])
-        opsi_metrik = {
-            "Test RMSE (kW) — Semakin Kecil Semakin Baik": "Test_RMSE_kW",
-            "Test MAE (kW) — Semakin Kecil Semakin Baik": "Test_MAE_kW",
-            "Test R² (Koefisien Determinasi) — Mendekati 1": "Test_R2",
-            "Validation MSE — Semakin Kecil Semakin Baik": "Val_MSE"
-        }
-        pilih_metrik_lbl = f_col1.selectbox("Pilih Metrik Evaluasi:", list(opsi_metrik.keys()), key="comp_all_metrik")
-        kol_metrik = opsi_metrik[pilih_metrik_lbl]
-
-        semua_seed_avail = sorted(df_all_models["Seed"].unique().tolist())
-        pilih_seeds_comp = f_col2.multiselect(
-            "Filter Random Seed:", options=semua_seed_avail, default=semua_seed_avail, key="comp_all_seeds"
-        )
-
-        semua_konfig_avail = df_all_models["Konfigurasi"].unique().tolist()
-        pilih_konfig_comp = f_col3.multiselect(
-            "Filter Model & Varian:", options=semua_konfig_avail, default=semua_konfig_avail, key="comp_all_konfig"
-        )
-
-        df_filtered_comp = df_all_models[
-            (df_all_models["Seed"].isin(pilih_seeds_comp)) &
-            (df_all_models["Konfigurasi"].isin(pilih_konfig_comp))
-        ].copy()
-
-        if len(df_filtered_comp) > 0:
-            # Grafik 1: Perbandingan Detail per Seed & Konfigurasi Model
-            fmt_text = ".4f" if kol_metrik in ["Test_R2", "Val_MSE"] else ".2f"
-            fig_multi_seed = px.bar(
-                df_filtered_comp,
-                x="Konfigurasi",
-                y=kol_metrik,
-                color="Seed",
-                barmode="group",
-                text_auto=fmt_text,
-                color_discrete_sequence=["#0284C7", "#0D9488", "#D97706", "#6366F1"],
-                title=f"Perbandingan {pilih_metrik_lbl.split(' — ')[0]} Lintas Model, Varian & Seed"
+            semua_seed_avail = sorted(df_all_models["Seed"].unique().tolist())
+            pilih_seeds_comp = f_col2.multiselect(
+                "Filter Random Seed:", options=semua_seed_avail, default=semua_seed_avail, key="comp_all_seeds"
             )
-            fig_multi_seed.update_xaxes(type="category", tickangle=-15)
-            fig_multi_seed.update_layout(
-                plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", height=430,
-                legend_title_text="Random Seed", margin=dict(l=20, r=20, t=45, b=40)
+
+            semua_konfig_avail = df_all_models["Konfigurasi"].unique().tolist()
+            pilih_konfig_comp = f_col3.multiselect(
+                "Filter Model & Varian:", options=semua_konfig_avail, default=semua_konfig_avail, key="comp_all_konfig"
             )
-            st.plotly_chart(fig_multi_seed, use_container_width=True)
 
-            # Grafik 2: Ringkasan Rata-Rata Lintas Seed (Semua Metrik Sekaligus dalam 3 Kolom)
-            st.markdown("##### Rata-Rata Performa Lintas Seed (Test RMSE, Test MAE, dan Test R²)")
-            df_avg_summary = (
-                df_filtered_comp.groupby(["Model", "Konfigurasi"], as_index=False)
-                .agg({
-                    "Jumlah_Fitur": "first",
-                    "Test_RMSE_kW": "mean",
-                    "Test_MAE_kW": "mean",
-                    "Test_R2": "mean",
-                    "Val_MSE": "mean"
-                })
-            )
-            df_avg_summary["Test_RMSE_kW"] = df_avg_summary["Test_RMSE_kW"].round(2)
-            df_avg_summary["Test_MAE_kW"] = df_avg_summary["Test_MAE_kW"].round(2)
-            df_avg_summary["Test_R2"] = df_avg_summary["Test_R2"].round(4)
-            df_avg_summary["Val_MSE"] = df_avg_summary["Val_MSE"].round(6)
+            df_filtered_comp = df_all_models[
+                (df_all_models["Seed"].isin(pilih_seeds_comp)) &
+                (df_all_models["Konfigurasi"].isin(pilih_konfig_comp))
+            ].copy()
 
-            g1, g2, g3 = st.columns(3)
-            with g1:
-                fig_avg_rmse = px.bar(
-                    df_avg_summary, x="Konfigurasi", y="Test_RMSE_kW", text_auto=".1f",
-                    color="Model", color_discrete_sequence=["#94A3B8", "#0284C7", "#0D9488", "#1E293B"],
-                    title="Rata-Rata Test RMSE (kW)"
+            if len(df_filtered_comp) > 0:
+                # Grafik 1: Perbandingan Detail per Seed & Konfigurasi Model
+                fmt_text = ".4f" if kol_metrik in ["Test_R2", "Val_MSE"] else ".2f"
+                fig_multi_seed = px.bar(
+                    df_filtered_comp,
+                    x="Konfigurasi",
+                    y=kol_metrik,
+                    color="Seed",
+                    barmode="group",
+                    text_auto=fmt_text,
+                    color_discrete_sequence=["#0284C7", "#0D9488", "#D97706", "#6366F1"],
+                    title=f"Perbandingan {pilih_metrik_lbl.split(' — ')[0]} Lintas Model, Varian & Seed"
                 )
-                fig_avg_rmse.update_xaxes(tickangle=-25)
-                fig_avg_rmse.update_layout(plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", showlegend=False, height=340, margin=dict(l=10, r=10, t=40, b=20))
-                st.plotly_chart(fig_avg_rmse, use_container_width=True)
-
-            with g2:
-                fig_avg_mae = px.bar(
-                    df_avg_summary, x="Konfigurasi", y="Test_MAE_kW", text_auto=".1f",
-                    color="Model", color_discrete_sequence=["#94A3B8", "#0284C7", "#0D9488", "#1E293B"],
-                    title="Rata-Rata Test MAE (kW)"
+                fig_multi_seed.update_xaxes(type="category", tickangle=-15)
+                fig_multi_seed.update_layout(
+                    plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", height=430,
+                    legend_title_text="Random Seed", margin=dict(l=20, r=20, t=45, b=40)
                 )
-                fig_avg_mae.update_xaxes(tickangle=-25)
-                fig_avg_mae.update_layout(plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", showlegend=False, height=340, margin=dict(l=10, r=10, t=40, b=20))
-                st.plotly_chart(fig_avg_mae, use_container_width=True)
+                st.plotly_chart(fig_multi_seed, use_container_width=True)
 
-            with g3:
-                fig_avg_r2 = px.bar(
-                    df_avg_summary, x="Konfigurasi", y="Test_R2", text_auto=".4f",
-                    color="Model", color_discrete_sequence=["#94A3B8", "#0284C7", "#0D9488", "#1E293B"],
-                    title="Rata-Rata Test R²"
+                # Grafik 2: Ringkasan Rata-Rata Lintas Seed (Semua Metrik Sekaligus dalam 3 Kolom)
+                st.markdown("##### Rata-Rata Performa Lintas Seed (Test RMSE, Test MAE, dan Test R²)")
+                df_avg_summary = (
+                    df_filtered_comp.groupby(["Model", "Konfigurasi"], as_index=False)
+                    .agg({
+                        "Jumlah_Fitur": "first",
+                        "Test_RMSE_kW": "mean",
+                        "Test_MAE_kW": "mean",
+                        "Test_R2": "mean",
+                        "Val_MSE": "mean"
+                    })
                 )
-                fig_avg_r2.update_xaxes(tickangle=-25)
-                fig_avg_r2.update_layout(plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", showlegend=False, height=340, margin=dict(l=10, r=10, t=40, b=20))
-                st.plotly_chart(fig_avg_r2, use_container_width=True)
+                df_avg_summary["Test_RMSE_kW"] = df_avg_summary["Test_RMSE_kW"].round(2)
+                df_avg_summary["Test_MAE_kW"] = df_avg_summary["Test_MAE_kW"].round(2)
+                df_avg_summary["Test_R2"] = df_avg_summary["Test_R2"].round(4)
+                df_avg_summary["Val_MSE"] = df_avg_summary["Val_MSE"].round(6)
 
-            with st.expander("Lihat Tabel Rekapitulasi Lengkap (Rata-Rata & Rincian per Seed)", expanded=True):
-                st.markdown("**1. Ringkasan Rata-Rata Lintas Seed**")
-                st.dataframe(df_avg_summary, use_container_width=True, hide_index=True)
-                st.markdown("**2. Rincian Lengkap per Seed & Varian**")
-                st.dataframe(df_filtered_comp, use_container_width=True, hide_index=True)
-        else:
-            st.warning("Pilih minimal satu Seed dan satu Konfigurasi Model pada filter di atas.")
+                g1, g2, g3 = st.columns(3)
+                with g1:
+                    fig_avg_rmse = px.bar(
+                        df_avg_summary, x="Konfigurasi", y="Test_RMSE_kW", text_auto=".1f",
+                        color="Model", color_discrete_sequence=["#94A3B8", "#0284C7", "#0D9488", "#1E293B"],
+                        title="Rata-Rata Test RMSE (kW)"
+                    )
+                    fig_avg_rmse.update_xaxes(tickangle=-25)
+                    fig_avg_rmse.update_layout(plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", showlegend=False, height=340, margin=dict(l=10, r=10, t=40, b=20))
+                    st.plotly_chart(fig_avg_rmse, use_container_width=True)
+
+                with g2:
+                    fig_avg_mae = px.bar(
+                        df_avg_summary, x="Konfigurasi", y="Test_MAE_kW", text_auto=".1f",
+                        color="Model", color_discrete_sequence=["#94A3B8", "#0284C7", "#0D9488", "#1E293B"],
+                        title="Rata-Rata Test MAE (kW)"
+                    )
+                    fig_avg_mae.update_xaxes(tickangle=-25)
+                    fig_avg_mae.update_layout(plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", showlegend=False, height=340, margin=dict(l=10, r=10, t=40, b=20))
+                    st.plotly_chart(fig_avg_mae, use_container_width=True)
+
+                with g3:
+                    fig_avg_r2 = px.bar(
+                        df_avg_summary, x="Konfigurasi", y="Test_R2", text_auto=".4f",
+                        color="Model", color_discrete_sequence=["#94A3B8", "#0284C7", "#0D9488", "#1E293B"],
+                        title="Rata-Rata Test R²"
+                    )
+                    fig_avg_r2.update_xaxes(tickangle=-25)
+                    fig_avg_r2.update_layout(plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", showlegend=False, height=340, margin=dict(l=10, r=10, t=40, b=20))
+                    st.plotly_chart(fig_avg_r2, use_container_width=True)
+
+                with st.expander("Lihat Tabel Rekapitulasi Lengkap (Rata-Rata & Rincian per Seed)", expanded=True):
+                    st.markdown("**1. Ringkasan Rata-Rata Lintas Seed**")
+                    st.dataframe(df_avg_summary, use_container_width=True, hide_index=True)
+                    st.markdown("**2. Rincian Lengkap per Seed & Varian**")
+                    st.dataframe(df_filtered_comp, use_container_width=True, hide_index=True)
+            else:
+                st.warning("Pilih minimal satu Seed dan satu Konfigurasi Model pada filter di atas.")
 
     with sub5:
         st.markdown("#### Rincian Akurasi Prediksi Model C per Zona Distribusi")
