@@ -1,0 +1,4 @@
+Varian,Seed,Jumlah_Fitur,Val_MSE,Test_RMSE_kW,Test_MAE_kW,Test_R2,Fitur_Terpilih,Fitur_Dieliminasi
+Dengan Eliminasi (GA + PSO + RNN),42,10,0.001403,2085.51,1562.2,0.8456,"Temperature, diffuse flows, Hour_cos, DayOfWeek_sin, DayOfWeek_cos, Z1_Lag_144, Z2_Lag_1, Z2_Lag_6, Z3_Lag_6, Z3_Lag_144","Humidity, Wind Speed, general diffuse flows, Hour_sin, Z1_Lag_1, Z1_Lag_6, Z2_Lag_144, Z3_Lag_1"
+Dengan Eliminasi (GA + PSO + RNN),123,10,0.000983,1719.33,1236.51,0.9032,"Temperature, diffuse flows, Hour_cos, DayOfWeek_sin, DayOfWeek_cos, Z1_Lag_144, Z2_Lag_1, Z2_Lag_6, Z3_Lag_6, Z3_Lag_144","Humidity, Wind Speed, general diffuse flows, Hour_sin, Z1_Lag_1, Z1_Lag_6, Z2_Lag_144, Z3_Lag_1"
+Dengan Eliminasi (GA + PSO + RNN),2026,10,0.000872,1415.88,946.11,0.9263,"Temperature, diffuse flows, Hour_cos, DayOfWeek_sin, DayOfWeek_cos, Z1_Lag_144, Z2_Lag_1, Z2_Lag_6, Z3_Lag_6, Z3_Lag_144","Humidity, Wind Speed, general diffuse flows, Hour_sin, Z1_Lag_1, Z1_Lag_6, Z2_Lag_144, Z3_Lag_1"
