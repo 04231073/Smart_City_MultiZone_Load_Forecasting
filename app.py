@@ -1680,7 +1680,7 @@ elif menu_aktif == "05  Decision Support (Fuzzy)":
                 st.dataframe(sub_f[kolom_fis_tampil].head(10), use_container_width=True, hide_index=True)
 
     with sub1:
-        st.markdown("#### Simulasi Rekomendasi Operasi Grid (Model C + Fuzzy Mamdani)")
+        st.markdown("#### Simulasi Rekomendasi Operasi Grid (Model D + Fuzzy Mamdani)")
         st.caption("Kinerja Klasifikasi End-to-End pada 7.698 Data Uji: Akurasi = 94,82% (Normal: 45,93% | Very Low: 37,59% | High: 16,47%)")
 
         z1_in = st.slider("Prediksi Beban Zone 1 (kW)", 15000, 52000, 32450, step=500)
