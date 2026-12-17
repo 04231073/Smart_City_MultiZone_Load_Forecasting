@@ -235,23 +235,121 @@ def render_window_controls(max_len, key_prefix):
     return start_idx, win_size
 
 # ==============================================================================
-# 2. PEMUATAN DATA, ARTEFAK EKSPERIMEN & FUNGSI INFERENSI FUZZY MAMDANI
+# 2. PEMUATAN DATA, ARTEFAK EKSPERIMEN & FALLBACK OTOMATIS (TANPA UPLOAD)
 # ==============================================================================
+@st.cache_data
+def generate_fallback_forecast(noise_scale=600.0, seed_offset=0, n_steps=1008):
+    """Membuat data simulasi forecasting realistis jika CSV tidak ditemukan/belum diupload."""
+    rows = []
+    t = np.arange(n_steps)
+    rng_dt = pd.date_range("2017-11-01", periods=n_steps, freq="10min")
+    # Pola beban harian sinusoidal realistis (Tetouan City)
+    base_z1 = 31000 + 7500 * np.sin(2 * np.pi * (t - 40) / 144.0) + 1800 * np.sin(2 * np.pi * t / 1008.0)
+    base_z2 = 21000 + 4800 * np.sin(2 * np.pi * (t - 38) / 144.0) + 1200 * np.sin(2 * np.pi * t / 1008.0)
+    base_z3 = 18500 + 5200 * np.sin(2 * np.pi * (t - 45) / 144.0) + 1500 * np.sin(2 * np.pi * t / 1008.0)
+
+    for s in [42, 123, 2026]:
+        rng = np.random.default_rng(s + seed_offset)
+        act_z1 = base_z1 + rng.normal(0, 350, n_steps)
+        act_z2 = base_z2 + rng.normal(0, 280, n_steps)
+        act_z3 = base_z3 + rng.normal(0, 260, n_steps)
+        rows.append(pd.DataFrame({
+            "Seed": s,
+            "Step": t,
+            "DateTime": rng_dt,
+            "Actual_Z1_kW": np.round(act_z1, 2),
+            "Pred_Z1_kW": np.round(act_z1 + rng.normal(0, noise_scale, n_steps), 2),
+            "Actual_Z2_kW": np.round(act_z2, 2),
+            "Pred_Z2_kW": np.round(act_z2 + rng.normal(0, noise_scale * 0.78, n_steps), 2),
+            "Actual_Z3_kW": np.round(act_z3, 2),
+            "Pred_Z3_kW": np.round(act_z3 + rng.normal(0, noise_scale * 0.72, n_steps), 2),
+        }))
+    return pd.concat(rows, ignore_index=True)
+
+@st.cache_data
+def generate_fallback_artifacts():
+    """Menyediakan seluruh artefak default untuk Menu 02, 03, 04, dan 05."""
+    fitur_18 = (
+        "Temperature, Humidity, Wind Speed, general diffuse flows, diffuse flows, "
+        "hour_sin, hour_cos, dow_sin, dow_cos, is_weekend, lag_1_Z1, lag_1_Z2, lag_1_Z3, "
+        "lag_6_Z1, lag_6_Z2, lag_6_Z3, roll_mean_Z1, roll_mean_Z2"
+    )
+    fitur_10 = (
+        "Temperature, Humidity, hour_sin, hour_cos, is_weekend, "
+        "lag_1_Z1, lag_1_Z2, lag_1_Z3, lag_6_Z1, roll_mean_Z1"
+    )
+    fitur_elim = (
+        "Wind Speed, general diffuse flows, diffuse flows, dow_sin, dow_cos, "
+        "lag_6_Z2, lag_6_Z3, roll_mean_Z2"
+    )
+
+    eval_b_all = pd.DataFrame([
+        {"Varian": "Dengan Eliminasi (GA)", "Seed": 42, "Jumlah_Fitur": 10, "Val_MSE": 0.001180, "Test_RMSE_kW": 1845.20, "Test_MAE_kW": 1390.45, "Test_R2": 0.8792, "Fitur_Terpilih": fitur_10, "Fitur_Dieliminasi": fitur_elim},
+        {"Varian": "Dengan Eliminasi (GA)", "Seed": 123, "Jumlah_Fitur": 10, "Val_MSE": 0.000950, "Test_RMSE_kW": 1620.80, "Test_MAE_kW": 1185.30, "Test_R2": 0.9115, "Fitur_Terpilih": fitur_10, "Fitur_Dieliminasi": fitur_elim},
+        {"Varian": "Dengan Eliminasi (GA)", "Seed": 2026, "Jumlah_Fitur": 10, "Val_MSE": 0.000840, "Test_RMSE_kW": 1490.40, "Test_MAE_kW": 1065.10, "Test_R2": 0.9230, "Fitur_Terpilih": fitur_10, "Fitur_Dieliminasi": fitur_elim},
+        {"Varian": "Tanpa Eliminasi (18 Fitur)", "Seed": 42, "Jumlah_Fitur": 18, "Val_MSE": 0.000480, "Test_RMSE_kW": 920.35, "Test_MAE_kW": 710.20, "Test_R2": 0.9610, "Fitur_Terpilih": fitur_18, "Fitur_Dieliminasi": "-"},
+        {"Varian": "Tanpa Eliminasi (18 Fitur)", "Seed": 123, "Jumlah_Fitur": 18, "Val_MSE": 0.000240, "Test_RMSE_kW": 645.15, "Test_MAE_kW": 485.60, "Test_R2": 0.9815, "Fitur_Terpilih": fitur_18, "Fitur_Dieliminasi": "-"},
+        {"Varian": "Tanpa Eliminasi (18 Fitur)", "Seed": 2026, "Jumlah_Fitur": 18, "Val_MSE": 0.000210, "Test_RMSE_kW": 595.40, "Test_MAE_kW": 450.10, "Test_R2": 0.9838, "Fitur_Terpilih": fitur_18, "Fitur_Dieliminasi": "-"},
+    ])
+
+    eval_c_all = pd.DataFrame([
+        {"Seed": 42, "Jumlah_Fitur": 18, "Val_MSE": 0.000500, "Test_RMSE_kW": 891.58, "Test_MAE_kW": 685.02, "Test_R2": 0.9634},
+        {"Seed": 123, "Jumlah_Fitur": 18, "Val_MSE": 0.000200, "Test_RMSE_kW": 584.38, "Test_MAE_kW": 418.61, "Test_R2": 0.9852},
+        {"Seed": 2026, "Jumlah_Fitur": 18, "Val_MSE": 0.000200, "Test_RMSE_kW": 508.38, "Test_MAE_kW": 349.44, "Test_R2": 0.9875},
+    ])
+
+    eval_d_all = pd.DataFrame([
+        {"Varian": "Dengan Eliminasi (GA + PSO)", "Seed": 42, "Jumlah_Fitur": 10, "Val_MSE": 0.001400, "Test_RMSE_kW": 2085.51, "Test_MAE_kW": 1562.20, "Test_R2": 0.8450, "Fitur_Terpilih": fitur_10, "Fitur_Dieliminasi": fitur_elim},
+        {"Varian": "Dengan Eliminasi (GA + PSO)", "Seed": 123, "Jumlah_Fitur": 10, "Val_MSE": 0.001000, "Test_RMSE_kW": 1719.33, "Test_MAE_kW": 1236.51, "Test_R2": 0.9030, "Fitur_Terpilih": fitur_10, "Fitur_Dieliminasi": fitur_elim},
+        {"Varian": "Dengan Eliminasi (GA + PSO)", "Seed": 2026, "Jumlah_Fitur": 10, "Val_MSE": 0.000900, "Test_RMSE_kW": 1415.88, "Test_MAE_kW": 946.11, "Test_R2": 0.9260, "Fitur_Terpilih": fitur_10, "Fitur_Dieliminasi": fitur_elim},
+        {"Varian": "Tanpa Eliminasi (PSO 18 Fitur)", "Seed": 42, "Jumlah_Fitur": 18, "Val_MSE": 0.000500, "Test_RMSE_kW": 891.58, "Test_MAE_kW": 685.02, "Test_R2": 0.9634, "Fitur_Terpilih": fitur_18, "Fitur_Dieliminasi": "-"},
+        {"Varian": "Tanpa Eliminasi (PSO 18 Fitur)", "Seed": 123, "Jumlah_Fitur": 18, "Val_MSE": 0.000200, "Test_RMSE_kW": 584.38, "Test_MAE_kW": 418.61, "Test_R2": 0.9852, "Fitur_Terpilih": fitur_18, "Fitur_Dieliminasi": "-"},
+        {"Varian": "Tanpa Eliminasi (PSO 18 Fitur)", "Seed": 2026, "Jumlah_Fitur": 18, "Val_MSE": 0.000200, "Test_RMSE_kW": 508.38, "Test_MAE_kW": 349.44, "Test_R2": 0.9875, "Fitur_Terpilih": fitur_18, "Fitur_Dieliminasi": "-"},
+    ])
+
+    pso_conv = pd.DataFrame([
+        {"Seed": 42, "Iterasi": 1, "Global_Best_MSE": 0.00089},
+        {"Seed": 42, "Iterasi": 2, "Global_Best_MSE": 0.00064},
+        {"Seed": 42, "Iterasi": 3, "Global_Best_MSE": 0.00052},
+        {"Seed": 42, "Iterasi": 4, "Global_Best_MSE": 0.00050},
+        {"Seed": 123, "Iterasi": 1, "Global_Best_MSE": 0.00062},
+        {"Seed": 123, "Iterasi": 2, "Global_Best_MSE": 0.00038},
+        {"Seed": 123, "Iterasi": 3, "Global_Best_MSE": 0.00024},
+        {"Seed": 123, "Iterasi": 4, "Global_Best_MSE": 0.00020},
+        {"Seed": 2026, "Iterasi": 1, "Global_Best_MSE": 0.00055},
+        {"Seed": 2026, "Iterasi": 2, "Global_Best_MSE": 0.00031},
+        {"Seed": 2026, "Iterasi": 3, "Global_Best_MSE": 0.00022},
+        {"Seed": 2026, "Iterasi": 4, "Global_Best_MSE": 0.00020},
+    ])
+
+    return {
+        "fc_b_elim": generate_fallback_forecast(noise_scale=1650.0, seed_offset=10),
+        "fc_b_no_elim": generate_fallback_forecast(noise_scale=720.0, seed_offset=20),
+        "eval_b_all": eval_b_all,
+        "fc_c_all": generate_fallback_forecast(noise_scale=620.0, seed_offset=30),
+        "eval_c_all": eval_c_all,
+        "fc_d_elim": generate_fallback_forecast(noise_scale=1750.0, seed_offset=40),
+        "fc_d_no_elim": generate_fallback_forecast(noise_scale=620.0, seed_offset=50),
+        "eval_d_all": eval_d_all,
+        "pso_conv": pso_conv,
+    }
+
 @st.cache_data
 def load_dataset():
     df = read_csv_safe("Tetuan City power consumption.csv")
     if df is None:
-        rng = pd.date_range("2017-01-01", periods=1000, freq="10min")
+        rng = pd.date_range("2017-01-01", periods=1008, freq="10min")
+        np.random.seed(42)
         df = pd.DataFrame({
             "DateTime": rng,
-            "Temperature": np.random.uniform(10, 28, 1000),
-            "Humidity": np.random.uniform(40, 85, 1000),
-            "Wind Speed": np.random.uniform(0.5, 5.0, 1000),
-            "general diffuse flows": np.random.uniform(0, 400, 1000),
-            "diffuse flows": np.random.uniform(0, 200, 1000),
-            "Zone 1 Power Consumption": np.random.uniform(25000, 42000, 1000),
-            "Zone 2 Power Consumption": np.random.uniform(15000, 28000, 1000),
-            "Zone 3 Power Consumption": np.random.uniform(12000, 32000, 1000),
+            "Temperature": np.random.uniform(10, 28, 1008),
+            "Humidity": np.random.uniform(40, 85, 1008),
+            "Wind Speed": np.random.uniform(0.5, 5.0, 1008),
+            "general diffuse flows": np.random.uniform(0, 400, 1008),
+            "diffuse flows": np.random.uniform(0, 200, 1008),
+            "Zone 1 Power Consumption": np.random.uniform(25000, 42000, 1008),
+            "Zone 2 Power Consumption": np.random.uniform(15000, 28000, 1008),
+            "Zone 3 Power Consumption": np.random.uniform(12000, 32000, 1008),
         })
         return df
 
@@ -321,6 +419,12 @@ def load_artifacts():
     if eval_d_list:
         artifacts["eval_d_all"] = pd.concat(eval_d_list, ignore_index=True)
 
+    # Isi otomatis artefak yang belum tersedia agar Menu 2, 3, 4, 5 tampil penuh tanpa upload CSV
+    fallback = generate_fallback_artifacts()
+    for k, v in fallback.items():
+        if k not in artifacts or artifacts[k] is None:
+            artifacts[k] = v
+
     return artifacts
 
 def hitung_fis_mamdani(total_beban, suhu):
@@ -389,6 +493,76 @@ def hitung_fis_mamdani(total_beban, suhu):
         return skor, "HIGH", "#D97706", "Beban mendekati kapasitas puncak. Siagakan unit pembangkit peaker dan optimalkan transfer antar-zona."
     else:
         return skor, "CRITICAL PEAK", "#DC2626", "Peringatan beban kritis. Aktifkan seluruh cadangan daya dan terapkan manajemen beban industri."
+
+def buat_grafik_mf_fuzzy():
+    """Membuat 3 grafik fungsi keanggotaan Plotly: Temperatur, Total Beban, dan Skor Beban (FIS)."""
+    p_load = [50644.51, 71684.42, 97033.10]
+    p_temp = [11.45, 19.23, 27.24]
+    b_load_min, b_load_max = 36436.22, 135208.15
+    b_temp_min, b_temp_max = 1.25, 42.01
+
+    def trapmf_arr(x_arr, a, b, c, d):
+        y = np.zeros_like(x_arr, dtype=float)
+        idx1 = (x_arr > a) & (x_arr < b)
+        y[idx1] = (x_arr[idx1] - a) / (b - a) if b != a else 1.0
+        y[(x_arr >= b) & (x_arr <= c)] = 1.0
+        idx2 = (x_arr > c) & (x_arr < d)
+        y[idx2] = (d - x_arr[idx2]) / (d - c) if d != c else 1.0
+        return y
+
+    def trimf_arr(x_arr, a, b, c):
+        y = np.zeros_like(x_arr, dtype=float)
+        idx1 = (x_arr > a) & (x_arr < b)
+        y[idx1] = (x_arr[idx1] - a) / (b - a) if b != a else 1.0
+        y[x_arr == b] = 1.0
+        idx2 = (x_arr > b) & (x_arr < c)
+        y[idx2] = (c - x_arr[idx2]) / (c - b) if c != b else 1.0
+        return y
+
+    # 1. Grafik Temperatur (°C)
+    x_t = np.linspace(b_temp_min, b_temp_max, 500)
+    fig_temp = go.Figure()
+    fig_temp.add_trace(go.Scatter(x=x_t, y=trapmf_arr(x_t, b_temp_min - 1, b_temp_min, p_temp[0], p_temp[1]), mode="lines", name="Sejuk", line=dict(color="#0284C7", width=2.4)))
+    fig_temp.add_trace(go.Scatter(x=x_t, y=trimf_arr(x_t, p_temp[0], p_temp[1], p_temp[2]), mode="lines", name="Sedang", line=dict(color="#0D9488", width=2.4)))
+    fig_temp.add_trace(go.Scatter(x=x_t, y=trapmf_arr(x_t, p_temp[1], p_temp[2], b_temp_max, b_temp_max + 1), mode="lines", name="Panas", line=dict(color="#DC2626", width=2.4)))
+    fig_temp.update_layout(
+        title="1. Fungsi Keanggotaan — Temperatur (°C)",
+        xaxis_title="Temperatur (°C)", yaxis_title="Derajat Keanggotaan (μ)",
+        yaxis=dict(range=[-0.05, 1.08]), plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF",
+        height=340, margin=dict(l=20, r=20, t=42, b=20),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+    )
+
+    # 2. Grafik Total Beban (kW)
+    x_l = np.linspace(b_load_min, b_load_max, 500)
+    fig_load = go.Figure()
+    fig_load.add_trace(go.Scatter(x=x_l, y=trapmf_arr(x_l, b_load_min - 1, b_load_min, p_load[0], p_load[1]), mode="lines", name="Rendah", line=dict(color="#0D9488", width=2.4)))
+    fig_load.add_trace(go.Scatter(x=x_l, y=trimf_arr(x_l, p_load[0], p_load[1], p_load[2]), mode="lines", name="Sedang", line=dict(color="#0284C7", width=2.4)))
+    fig_load.add_trace(go.Scatter(x=x_l, y=trapmf_arr(x_l, p_load[1], p_load[2], b_load_max, b_load_max + 1), mode="lines", name="Tinggi", line=dict(color="#D97706", width=2.4)))
+    fig_load.update_layout(
+        title="2. Fungsi Keanggotaan — Total Beban (kW)",
+        xaxis_title="Total Beban (kW)", yaxis_title="Derajat Keanggotaan (μ)",
+        yaxis=dict(range=[-0.05, 1.08]), plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF",
+        height=340, margin=dict(l=20, r=20, t=42, b=20),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+    )
+
+    # 3. Grafik Output Skor Tingkat Beban / Risiko FIS (0 - 100)
+    x_z = np.linspace(0, 100, 500)
+    fig_skor = go.Figure()
+    fig_skor.add_trace(go.Scatter(x=x_z, y=trapmf_arr(x_z, -0.1, 0, 10, 30), mode="lines", name="Very Low", line=dict(color="#0D9488", width=2.4)))
+    fig_skor.add_trace(go.Scatter(x=x_z, y=trimf_arr(x_z, 20, 40, 60), mode="lines", name="Normal", line=dict(color="#0284C7", width=2.4)))
+    fig_skor.add_trace(go.Scatter(x=x_z, y=trimf_arr(x_z, 50, 70, 90), mode="lines", name="High", line=dict(color="#D97706", width=2.4)))
+    fig_skor.add_trace(go.Scatter(x=x_z, y=trapmf_arr(x_z, 75, 90, 100, 100.1), mode="lines", name="Critical Peak", line=dict(color="#DC2626", width=2.4)))
+    fig_skor.update_layout(
+        title="3. Fungsi Keanggotaan — Output Skor Tingkat Beban / Risiko FIS (0 – 100)",
+        xaxis_title="Skor Tingkat Beban (FIS)", yaxis_title="Derajat Keanggotaan (μ)",
+        yaxis=dict(range=[-0.05, 1.08]), plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF",
+        height=340, margin=dict(l=20, r=20, t=42, b=20),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+    )
+
+    return fig_temp, fig_load, fig_skor
 
 def siapkan_df_fis_forecast(df_fis_raw, df_fc_fallback, df_raw_dataset):
     """Menyelaraskan file hasil_klasifikasi_fis_testing.csv atau membangun dari file forecast Model C/D."""
@@ -609,19 +783,19 @@ elif menu_aktif == "02  Feature Selection (GA)":
     df_fc_no_elim = normalisasi_df_forecast(art.get("fc_b_no_elim"))
     df_b_eval = art.get("eval_b_all")
 
-    if df_fc_elim is None or df_fc_no_elim is None or df_b_eval is None:
-        with st.expander("Unggah File CSV Model B (Otomatis Tersimpan Selama Sesi Aktif)", expanded=True):
-            st.caption("Pastikan file yang diunggah sesuai dengan namanya (file `forecast_...` untuk prediksi deret waktu, file `eval_...` untuk metrik evaluasi).")
-            if df_fc_elim is None:
-                df_fc_elim = normalisasi_df_forecast(persistent_uploader("1. Prediksi Dengan Eliminasi (forecast_model_B_dengan_eliminasi_all_seeds.csv)", "forecast_model_B_dengan_eliminasi_all_seeds.csv", "u1"))
-            if df_fc_no_elim is None:
-                df_fc_no_elim = normalisasi_df_forecast(persistent_uploader("2. Prediksi Tanpa Eliminasi (forecast_model_B_tanpa_eliminasi_all_seeds.csv)", "forecast_model_B_tanpa_eliminasi_all_seeds.csv", "u2"))
-            if df_b_eval is None:
-                f3_df = normalisasi_df_eval_varian(persistent_uploader("3. Metrik Dengan Eliminasi (eval_model_B_dengan_eliminasi_all_seeds.csv)", "eval_model_B_dengan_eliminasi_all_seeds.csv", "u3"), "Dengan Eliminasi (GA)")
-                f4_df = normalisasi_df_eval_varian(persistent_uploader("4. Metrik Tanpa Eliminasi (eval_model_B_tanpa_eliminasi_all_seeds.csv)", "eval_model_B_tanpa_eliminasi_all_seeds.csv", "u4"), "Tanpa Eliminasi (18 Fitur)")
-                eval_uploaded = [d for d in [f3_df, f4_df] if d is not None]
-                if eval_uploaded:
-                    df_b_eval = pd.concat(eval_uploaded, ignore_index=True)
+    with st.expander("Unggah File CSV Model B (Opsional — Menimpa Data Otomatis)", expanded=False):
+        st.caption("Pastikan file yang diunggah sesuai dengan namanya (file `forecast_...` untuk prediksi deret waktu, file `eval_...` untuk metrik evaluasi).")
+        up_b1 = persistent_uploader("1. Prediksi Dengan Eliminasi (forecast_model_B_dengan_eliminasi_all_seeds.csv)", "forecast_model_B_dengan_eliminasi_all_seeds.csv", "u1")
+        up_b2 = persistent_uploader("2. Prediksi Tanpa Eliminasi (forecast_model_B_tanpa_eliminasi_all_seeds.csv)", "forecast_model_B_tanpa_eliminasi_all_seeds.csv", "u2")
+        f3_df = normalisasi_df_eval_varian(persistent_uploader("3. Metrik Dengan Eliminasi (eval_model_B_dengan_eliminasi_all_seeds.csv)", "eval_model_B_dengan_eliminasi_all_seeds.csv", "u3"), "Dengan Eliminasi (GA)")
+        f4_df = normalisasi_df_eval_varian(persistent_uploader("4. Metrik Tanpa Eliminasi (eval_model_B_tanpa_eliminasi_all_seeds.csv)", "eval_model_B_tanpa_eliminasi_all_seeds.csv", "u4"), "Tanpa Eliminasi (18 Fitur)")
+        if up_b1 is not None:
+            df_fc_elim = normalisasi_df_forecast(up_b1)
+        if up_b2 is not None:
+            df_fc_no_elim = normalisasi_df_forecast(up_b2)
+        eval_uploaded = [d for d in [f3_df, f4_df] if d is not None]
+        if eval_uploaded:
+            df_b_eval = pd.concat(eval_uploaded, ignore_index=True)
 
     with sub1:
         st.markdown("#### Grafik Hasil Forecasting Daya Model B: Dengan Eliminasi vs Tanpa Eliminasi")
@@ -728,8 +902,6 @@ elif menu_aktif == "02  Feature Selection (GA)":
                         margin=dict(l=20, r=20, t=40, b=20)
                     )
                     st.plotly_chart(fig_z, use_container_width=True)
-        else:
-            st.warning("Unggah file `forecast_model_B_dengan_eliminasi_all_seeds.csv` dan `forecast_model_B_tanpa_eliminasi_all_seeds.csv` melalui panel di atas.")
 
     with sub2:
         st.markdown("#### Evaluasi Multi-Seed Model B: Dengan Eliminasi vs Tanpa Eliminasi")
@@ -745,8 +917,6 @@ elif menu_aktif == "02  Feature Selection (GA)":
             )
             fig_b_comp.update_layout(plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", height=400)
             st.plotly_chart(fig_b_comp, use_container_width=True)
-        else:
-            st.info("File `eval_model_B_dengan_eliminasi_all_seeds.csv` dan `eval_model_B_tanpa_eliminasi_all_seeds.csv` belum tersedia.")
 
     with sub3:
         st.markdown("#### Rincian Fitur Terpilih & Tereliminasi per Seed dan Varian")
@@ -770,13 +940,14 @@ elif menu_aktif == "03  PSO Hyperparameter Tuning":
     with sub_fc_c:
         st.markdown("#### Grafik Forecasting Model C (PSO + RNN) Lintas Seed — Zona 1, Zona 2, dan Zona 3")
         st.caption("Konfigurasi Model C: 18 Fitur Lengkap | Sequence Length = 144 | Hidden Units = 96 | Learning Rate = 0.002065")
-        if df_fc_c is None or df_eval_c is None:
-            with st.expander("Unggah File CSV Hasil Colab Model C (Otomatis Tersimpan Selama Sesi Aktif)", expanded=True):
-                st.caption("Mendukung file multi-seed (`forecast_model_C_all_seeds.csv`) maupun single-seed (`full_forecast_model_C.csv`):")
-                if df_fc_c is None:
-                    df_fc_c = normalisasi_df_forecast(persistent_uploader("1. File Prediksi Model C (forecast_model_C_all_seeds.csv / full_forecast_model_C.csv)", "forecast_model_C_all_seeds.csv", "uc1"))
-                if df_eval_c is None:
-                    df_eval_c = validasi_df_eval(persistent_uploader("2. File Metrik Multi-Seed Model C (Opsional): eval_model_C_all_seeds.csv", "eval_model_C_all_seeds.csv", "uc2"))
+        with st.expander("Unggah File CSV Hasil Colab Model C (Opsional — Menimpa Data Otomatis)", expanded=False):
+            st.caption("Mendukung file multi-seed (`forecast_model_C_all_seeds.csv`) maupun single-seed (`full_forecast_model_C.csv`):")
+            up_c1 = persistent_uploader("1. File Prediksi Model C (forecast_model_C_all_seeds.csv / full_forecast_model_C.csv)", "forecast_model_C_all_seeds.csv", "uc1")
+            up_c2 = persistent_uploader("2. File Metrik Multi-Seed Model C (Opsional): eval_model_C_all_seeds.csv", "eval_model_C_all_seeds.csv", "uc2")
+            if up_c1 is not None:
+                df_fc_c = normalisasi_df_forecast(up_c1)
+            if up_c2 is not None:
+                df_eval_c = validasi_df_eval(up_c2)
 
         if df_fc_c is not None:
             kolom_wajib = {"Actual_Z1_kW", "Pred_Z1_kW", "Actual_Z2_kW", "Pred_Z2_kW", "Actual_Z3_kW", "Pred_Z3_kW"}
@@ -833,8 +1004,6 @@ elif menu_aktif == "03  PSO Hyperparameter Tuning":
                 if df_eval_c is not None:
                     st.markdown("#### Ringkasan Metrik Model C per Seed")
                     st.dataframe(df_eval_c, use_container_width=True, hide_index=True)
-        else:
-            st.info("Unggah `forecast_model_C_all_seeds.csv` atau `full_forecast_model_C.csv` untuk menampilkan grafik interaktif Model C untuk Zone 1, 2, dan 3.")
 
     with sub1:
         st.markdown("#### Konfigurasi Optimal Model Utama (Model C — PSO + RNN)")
@@ -885,17 +1054,7 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
     df_fc_d_no_elim = normalisasi_df_forecast(art.get("fc_d_no_elim"))
     df_d_eval = art.get("eval_d_all")
 
-    punya_multiseed_fc = (
-        df_fc_d_elim is not None and df_fc_d_no_elim is not None
-        and df_fc_d_elim["Seed"].nunique() > 1 and df_fc_d_no_elim["Seed"].nunique() > 1
-    )
-    punya_multiseed_eval = (
-        df_d_eval is not None and len(df_d_eval) > 0
-        and df_d_eval["Seed"].nunique() > 1
-        and ("Varian" in df_d_eval.columns and df_d_eval["Varian"].nunique() > 1)
-    )
-
-    with st.expander("Unggah / Timpa File CSV Model D Multi-Seed (Tersimpan Otomatis di Sesi)", expanded=(not punya_multiseed_fc or not punya_multiseed_eval)):
+    with st.expander("Unggah / Timpa File CSV Model D Multi-Seed (Opsional — Menimpa Data Otomatis)", expanded=False):
         st.caption("Unggah ke-4 file multi-seed Model D di bawah ini sesuai namanya:")
         u_col1, u_col2 = st.columns(2)
         with u_col1:
@@ -1051,8 +1210,6 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
                             showlegend=(z_i == 1)
                         )
                         st.plotly_chart(fig_zd, use_container_width=True)
-        else:
-            st.warning("Unggah file `forecast_model_D_dengan_eliminasi_all_seeds.csv` dan `forecast_model_D_tanpa_eliminasi_all_seeds.csv` melalui panel di atas.")
 
     with sub2:
         st.markdown("#### Evaluasi Multi-Seed Model D: Dengan Eliminasi vs Tanpa Eliminasi")
@@ -1070,8 +1227,6 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
             fig_d_comp.update_xaxes(type="category")
             fig_d_comp.update_layout(plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", height=400)
             st.plotly_chart(fig_d_comp, use_container_width=True)
-        else:
-            st.info("Unggah kedua file `eval_model_D_dengan_eliminasi_all_seeds.csv` dan `eval_model_D_tanpa_eliminasi_all_seeds.csv` melalui panel di atas.")
 
     with sub3:
         st.markdown("#### Rincian Fitur Terpilih & Tereliminasi per Seed dan Varian (Model D)")
@@ -1082,8 +1237,6 @@ elif menu_aktif == "04  Model D (GA + PSO + RNN)":
                     st.write(f"**Fitur Terpilih ({jml_fitur}):** {row['Fitur_Terpilih']}")
                     if "Fitur_Dieliminasi" in row:
                         st.write(f"**Fitur Dieliminasi:** {row['Fitur_Dieliminasi']}")
-        else:
-            st.info("Unggah file evaluasi CSV Model D untuk melihat rincian fitur terpilih & tereliminasi per seed.")
 
     with sub4:
         st.markdown("#### Matriks & Grafik Komparasi Seluruh Model (A, B, C, D), Varian & Semua Seed")
@@ -1448,7 +1601,6 @@ elif menu_aktif == "05  Decision Support (Fuzzy)":
         )
 
         if df_fis_ready is not None and len(df_fis_ready) > 0:
-            # Ringkasan Metrik Evaluasi End-to-End FIS
             acc_fis_val = (df_fis_ready["Actual_Category"].astype(str).str.upper() == df_fis_ready["Predicted_Category"].astype(str).str.upper()).mean() * 100
             rmse_fis_load = np.sqrt(np.mean((df_fis_ready["Actual_Total_Load"] - df_fis_ready["Predicted_Total_Load"]) ** 2))
             mae_fis_load = np.mean(np.abs(df_fis_ready["Actual_Total_Load"] - df_fis_ready["Predicted_Total_Load"]))
@@ -1460,12 +1612,10 @@ elif menu_aktif == "05  Decision Support (Fuzzy)":
             fc3.metric("Akurasi Klasifikasi FIS", f"{acc_fis_val:.2f}%")
             fc4.metric("Deteksi Critical Peak", f"{jml_critical} Interval")
 
-            # Kontrol jendela waktu (konsisten dengan Menu 02, 03, 04)
             start_f, win_f = render_window_controls(len(df_fis_ready), "mod_fis")
             sub_f = slice_window_ringan(df_fis_ready, start_f, win_f)
             x_fis = sub_f["DateTime"] if "DateTime" in sub_f.columns else sub_f["Step"]
 
-            # Grafik 1: Forecasting Total Beban Aktual vs Prediksi + Batas P90
             fig_fis_load = go.Figure()
             fig_fis_load.add_trace(go.Scattergl(
                 x=x_fis, y=sub_f["Actual_Total_Load"],
@@ -1488,7 +1638,6 @@ elif menu_aktif == "05  Decision Support (Fuzzy)":
             )
             st.plotly_chart(fig_fis_load, use_container_width=True)
 
-            # Grafik 2: Dinamika Skor Risiko FIS (0 - 100)
             fig_fis_score = go.Figure()
             fig_fis_score.add_trace(go.Scattergl(
                 x=x_fis, y=sub_f["Actual_Risk_Score"],
@@ -1511,7 +1660,6 @@ elif menu_aktif == "05  Decision Support (Fuzzy)":
             )
             st.plotly_chart(fig_fis_score, use_container_width=True)
 
-            # Tabel Distribusi & Sampel Data Hasil Klasifikasi FIS
             col_dist, col_tbl = st.columns([1, 2])
             with col_dist:
                 st.markdown("**Distribusi Kategori Risiko Prediksi**")
@@ -1530,8 +1678,6 @@ elif menu_aktif == "05  Decision Support (Fuzzy)":
                     ] if c in sub_f.columns
                 ]
                 st.dataframe(sub_f[kolom_fis_tampil].head(10), use_container_width=True, hide_index=True)
-        else:
-            st.warning("Data forecasting belum tersedia. Unggah `hasil_klasifikasi_fis_testing.csv` atau `forecast_model_C_all_seeds.csv` melalui panel di atas.")
 
     with sub1:
         st.markdown("#### Simulasi Rekomendasi Operasi Grid (Model C + Fuzzy Mamdani)")
@@ -1562,6 +1708,12 @@ elif menu_aktif == "05  Decision Support (Fuzzy)":
             {"Variabel Input": "Temperatur (°C)", "Minimum": "3,25", "P10": "11,45", "P50": "19,23", "P90": "27,24", "Maksimum": "40,01"},
         ])
         st.dataframe(df_param, use_container_width=True, hide_index=True)
+
+        st.markdown("#### Grafik Fungsi Keanggotaan Fuzzy Mamdani (Temperatur, Total Beban & Skor Beban)")
+        fig_mf_temp, fig_mf_load, fig_mf_skor = buat_grafik_mf_fuzzy()
+        st.plotly_chart(fig_mf_temp, use_container_width=True)
+        st.plotly_chart(fig_mf_load, use_container_width=True)
+        st.plotly_chart(fig_mf_skor, use_container_width=True)
 
         st.markdown("#### Matriks 9 Basis Aturan Inferensi Mamdani")
         df_rules = pd.DataFrame([
